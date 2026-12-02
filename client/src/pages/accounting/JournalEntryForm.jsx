@@ -11,18 +11,28 @@ import {
 import "./JournalEntryForm.css";
 
 function parseAmount(value) {
-  const text = String(value || "").replace(/[^\d,.]/g, "");
+  const text = String(value ?? "").replace(/[^\d,.]/g, "");
   if (!text) return 0;
-  let normalized = text;
-  if (text.includes(",")) {
-    normalized = text.replace(/\./g, "").replace(",", ".");
-  } else if ((text.match(/\./g) || []).length > 1) {
+  let normalized;
+  const commaIndex = text.lastIndexOf(",");
+  if (commaIndex >= 0) {
+    const integer = text.slice(0, commaIndex).replace(/\D/g, "");
+    const fraction = text.slice(commaIndex + 1).replace(/\D/g, "");
+    normalized = `${integer || "0"}${fraction ? `.${fraction}` : ""}`;
+  } else {
     const parts = text.split(".");
-    const decimals = parts.pop();
-    normalized = `${parts.join("")}.${decimals}`;
-  } else if (text.includes(".")) {
-    const [integer, fraction] = text.split(".");
-    normalized = fraction?.length === 3 ? `${integer}${fraction}` : `${integer}.${fraction || ""}`;
+    const fraction = parts.at(-1) || "";
+    const hasGroupingDots = parts.length > 1 && fraction.length >= 3;
+
+    // In id-ID formatting, dots are group separators. Keep treating them as
+    // separators as the user continues typing after values such as "1.000".
+    if (hasGroupingDots) {
+      normalized = parts.join("");
+    } else if (parts.length > 1) {
+      normalized = `${parts.slice(0, -1).join("") || "0"}.${fraction}`;
+    } else {
+      normalized = text;
+    }
   }
   const amount = Number(normalized);
   return Number.isFinite(amount) ? Math.max(0, amount) : 0;
