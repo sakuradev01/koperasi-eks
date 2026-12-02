@@ -677,24 +677,52 @@ const Members = () => {
       const { data } = await api.get("/api/admin/ripl-master/active");
       const active = data?.data;
       if (!active) throw new Error("Belum ada RIPL aktif.");
-      if (!window.confirm(`Minta ${member.name} menandatangani ${active.displayLabel} (${active.title})?`)) return;
-      const response = await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement`);
-      toast.success(response.data?.alreadyAccepted ? `${member.name} sudah menyetujui versi aktif.` : response.data?.alreadyPending ? `Permintaan untuk ${member.name} sudah menunggu.` : `Permintaan tanda tangan RIPL dibuat untuk ${member.name}.`);
-      await fetchMembers();
+      setConfirmDialog({
+        isOpen: true,
+        title: "Minta TTD RIPL terbaru?",
+        message: `${member.name} akan diminta membaca dan menyetujui ${active.displayLabel} (${active.title}). Permintaan ini tidak mengubah persetujuan anggota lain.`,
+        type: "info",
+        confirmText: "Kirim permintaan",
+        onConfirm: async () => {
+          setConfirmLoading(true);
+          try {
+            const response = await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement`);
+            toast.success(response.data?.alreadyAccepted ? `${member.name} sudah menyetujui versi aktif.` : response.data?.alreadyPending ? `Permintaan untuk ${member.name} sudah menunggu.` : `Permintaan tanda tangan RIPL dibuat untuk ${member.name}.`);
+            setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+            await fetchMembers();
+          } catch (error) {
+            toast.error(error.response?.data?.message || error.message || "Permintaan tanda tangan RIPL gagal.");
+          } finally {
+            setConfirmLoading(false);
+          }
+        },
+      });
     } catch (error) {
       toast.error(error.response?.data?.message || error.message || "Permintaan tanda tangan RIPL gagal.");
     }
   };
 
   const handleCancelRiplRequest = async (member) => {
-    if (!window.confirm(`Batalkan permintaan tanda tangan RIPL untuk ${member.name}?`)) return;
-    try {
-      await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement/cancel`);
-      toast.success("Permintaan tanda tangan RIPL dibatalkan.");
-      await fetchMembers();
-    } catch (error) {
-      toast.error(error.response?.data?.message || "Permintaan RIPL gagal dibatalkan.");
-    }
+    setConfirmDialog({
+      isOpen: true,
+      title: "Batalkan permintaan TTD RIPL?",
+      message: `Permintaan tanda tangan ulang untuk ${member.name} akan dibatalkan.`,
+      type: "warning",
+      confirmText: "Batalkan permintaan",
+      onConfirm: async () => {
+        setConfirmLoading(true);
+        try {
+          await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement/cancel`);
+          toast.success("Permintaan tanda tangan RIPL dibatalkan.");
+          setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+          await fetchMembers();
+        } catch (error) {
+          toast.error(error.response?.data?.message || "Permintaan RIPL gagal dibatalkan.");
+        } finally {
+          setConfirmLoading(false);
+        }
+      },
+    });
   };
 
   const handleBulkRequestRipl = async () => {
@@ -703,12 +731,29 @@ const Members = () => {
       const { data } = await api.get("/api/admin/ripl-master/active");
       const active = data?.data;
       if (!active) throw new Error("Belum ada RIPL aktif.");
-      if (!window.confirm(`Minta ${selectedMemberUuids.length} anggota terpilih menandatangani ${active.displayLabel} (${active.title})?`)) return;
-      const response = await api.post("/api/admin/ripl-master/members/requirements/bulk", { uuids: selectedMemberUuids });
-      const result = response.data?.data || {};
-      toast.success(`Permintaan: ${result.requested || 0}; sudah menunggu: ${result.alreadyPending || 0}; sudah menyetujui: ${result.alreadyAccepted || 0}; ditolak: ${result.rejected?.length || 0}.`);
-      setSelectedMemberUuids([]);
-      await fetchMembers();
+      const memberUuids = [...selectedMemberUuids];
+      setConfirmDialog({
+        isOpen: true,
+        title: `Minta TTD RIPL untuk ${memberUuids.length} anggota?`,
+        message: `Anggota yang dipilih akan diminta membaca dan menyetujui ${active.displayLabel} (${active.title}). Anggota yang sudah menyetujui tidak akan diminta ulang.`,
+        type: "info",
+        confirmText: "Kirim permintaan",
+        onConfirm: async () => {
+          setConfirmLoading(true);
+          try {
+            const response = await api.post("/api/admin/ripl-master/members/requirements/bulk", { uuids: memberUuids });
+            const result = response.data?.data || {};
+            toast.success(`Permintaan: ${result.requested || 0}; sudah menunggu: ${result.alreadyPending || 0}; sudah menyetujui: ${result.alreadyAccepted || 0}; ditolak: ${result.rejected?.length || 0}.`);
+            setSelectedMemberUuids([]);
+            setConfirmDialog((prev) => ({ ...prev, isOpen: false }));
+            await fetchMembers();
+          } catch (error) {
+            toast.error(error.response?.data?.message || error.message || "Permintaan massal gagal.");
+          } finally {
+            setConfirmLoading(false);
+          }
+        },
+      });
     } catch (error) {
       toast.error(error.response?.data?.message || error.message || "Permintaan massal gagal.");
     }
@@ -1995,6 +2040,7 @@ const Members = () => {
         onConfirm={confirmDialog.onConfirm}
         title={confirmDialog.title}
         message={confirmDialog.message}
+        confirmText={confirmDialog.confirmText}
         type={confirmDialog.type}
         loading={confirmLoading}
       />
