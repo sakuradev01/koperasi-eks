@@ -3,6 +3,7 @@ import { CoaSubmenu } from "../../models/coaSubmenu.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
 import { AccountingTransaction } from "../../models/accountingTransaction.model.js";
 import { TransactionSplit } from "../../models/transactionSplit.model.js";
+import { JournalEntry } from "../../models/journalEntry.model.js";
 import { buildAccountBalanceSnapshot } from "../../utils/accountingReportMath.js";
 
 const MASTER_TYPES = ["Assets", "Liabilities", "Income", "Expenses", "Equity"];
@@ -161,15 +162,21 @@ async function loadCoaBalanceSnapshot(accounts, submenus, masters) {
   });
   if (splitParentIds.length) transactionClauses.push({ _id: { $in: splitParentIds } });
 
-  const transactions = await AccountingTransaction.find(
+  const [transactions, journalEntries] = await Promise.all([AccountingTransaction.find(
     transactionClauses.length ? { $or: transactionClauses } : { _id: { $in: [] } },
   )
     .select("_id transactionDate transactionType amount accountId categoryId categoryType isSplit")
-    .lean();
+    .lean(),
+  accountIds.length
+    ? JournalEntry.find({ "lines.accountId": { $in: accountIds } })
+      .select("_id lines._id lines.accountId lines.debit lines.credit")
+      .lean()
+    : [],
+  ]);
   const transactionIds = new Set(transactions.map((transaction) => String(transaction._id)));
   const splits = relatedSplits.filter((split) => transactionIds.has(String(split.transactionId)));
 
-  return buildAccountBalanceSnapshot({ accounts, submenus, masters, transactions, splits });
+  return buildAccountBalanceSnapshot({ accounts, submenus, masters, transactions, splits, journalEntries });
 }
 
 function toAccountCodeSegment(segment) {

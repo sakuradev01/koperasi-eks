@@ -25,6 +25,7 @@ import InvoiceProjectionReport from "../pages/InvoiceProjectionReport.jsx";
 import PrivateRoute from "../utils/PrivateRoute.jsx";
 import ChartOfAccounts from "../pages/accounting/ChartOfAccounts.jsx";
 import Transactions from "../pages/accounting/Transactions.jsx";
+import JournalEntryForm from "../pages/accounting/JournalEntryForm.jsx";
 import ReconciliationPage from "../pages/accounting/Reconciliation.jsx";
 import SalesTaxes from "../pages/accounting/SalesTaxes.jsx";
 import ProfitLoss from "../pages/accounting/reports/ProfitLoss.jsx";
@@ -90,6 +91,8 @@ const router = createBrowserRouter(
         <Route path="/reports/invoice-projections/per-tahun" element={<InvoiceProjectionReport mode="yearly" />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/akuntansi/transaksi" element={<Transactions />} />
+        <Route path="/accounting/journal-entry/create" element={<JournalEntryForm />} />
+        <Route path="/accounting/journal-entry/:id/edit" element={<JournalEntryForm />} />
         <Route path="/transactions" element={<Transactions />} />
         <Route path="/transactions/upload" element={<Transactions />} />
         <Route path="/reports/profit-loss" element={<ProfitLoss />} />

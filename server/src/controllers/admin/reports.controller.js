@@ -3,13 +3,18 @@ import { TransactionSplit } from "../../models/transactionSplit.model.js";
 import { CoaMaster } from "../../models/coaMaster.model.js";
 import { CoaSubmenu } from "../../models/coaSubmenu.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
+import { JournalEntry } from "../../models/journalEntry.model.js";
 import { Member } from "../../models/member.model.js";
 import { Invoice } from "../../models/invoice.model.js";
 import {
   categoryBalanceMovement,
   cashFlowMovement,
+  getNormalBalanceSide,
   hasSplitAmountMismatch,
   maxReportDate,
+  normalBalanceChangeEntries,
+  normalBalanceFromDebitNet,
+  normalBalanceMovement,
   profitLossMovement,
   resolveBalanceSheetAsOfDate,
   resolveProfitLossPeriod,
@@ -666,18 +671,13 @@ function buildDatePresets() {
 
 async function getAvailableYears() {
   const currentYear = new Date().getFullYear();
-  const rows = await AccountingTransaction.aggregate([
-    {
-      $group: {
-        _id: { $year: "$transactionDate" },
-      },
-    },
-    {
-      $sort: { _id: -1 },
-    },
+  const [transactionRows, journalRows] = await Promise.all([
+    AccountingTransaction.aggregate([{ $group: { _id: { $year: "$transactionDate" } } }]),
+    JournalEntry.aggregate([{ $group: { _id: { $year: "$transactionDate" } } }]),
   ]);
-
-  const years = rows.map((row) => row._id).filter((year) => Number.isFinite(year));
+  const years = [...new Set([...transactionRows, ...journalRows]
+    .map((row) => row._id)
+    .filter((year) => Number.isFinite(year)))];
   for (const requiredYear of [currentYear - 1, currentYear, currentYear + 1]) {
     if (!years.includes(requiredYear)) years.push(requiredYear);
   }
@@ -776,13 +776,12 @@ export async function loadCoaContext() {
 }
 
 async function loadTransactionsContext(endDate) {
-  const txns = await AccountingTransaction.find({
-    transactionDate: { $lte: endDate },
-  })
-    .select(
-      "_id transactionDate createdAt description transactionType amount categoryId categoryType accountId customerId vendorId notes isSplit invoiceNumber invoicePaymentId invoiceProjectionId invoiceProjectionIndex invoiceProjectionDescription invoiceProjectionDueDate"
-    )
-    .lean();
+  const [txns, journalEntries] = await Promise.all([
+    AccountingTransaction.find({ transactionDate: { $lte: endDate } })
+      .select("_id transactionDate createdAt description transactionType amount categoryId categoryType accountId customerId vendorId notes isSplit invoiceNumber invoicePaymentId invoiceProjectionId invoiceProjectionIndex invoiceProjectionDescription invoiceProjectionDueDate")
+      .lean(),
+    JournalEntry.find({ transactionDate: { $lte: endDate } }).lean(),
+  ]);
 
   const transactionIds = txns.map((txn) => txn._id);
   const splits = transactionIds.length
@@ -802,6 +801,7 @@ async function loadTransactionsContext(endDate) {
 
   return {
     transactions: txns,
+    journalEntries,
     splits,
     splitsByTransactionId,
   };
@@ -952,6 +952,19 @@ function buildAccountTotalsByMaster({
     }
 
     addCategoryMovement(transaction.categoryId, transaction.categoryType, transaction, transaction.amount);
+  }
+
+  for (const entry of transactionsContext.journalEntries || []) {
+    if (!inDateRange(entry.transactionDate, startDate, endDate)) continue;
+    for (const line of entry.lines || []) {
+      const account = coaContext.accountMap.get(toIdString(line.accountId));
+      if (!account || account.masterName !== masterName || !includeSubmenu(account.submenuName)) continue;
+      nonSplitAccountTotals.set(
+        account.id,
+        (nonSplitAccountTotals.get(account.id) || 0)
+          + normalBalanceMovement(masterName, line.debit, line.credit),
+      );
+    }
   }
 
   const groupedMap = new Map();
@@ -1148,6 +1161,18 @@ function calculateAccountCategoryBalance({
     }
   }
 
+  for (const entry of transactionsContext.journalEntries || []) {
+    const entryDate = new Date(entry.transactionDate);
+    if (Number.isNaN(entryDate.getTime()) || entryDate > asOfDate) continue;
+    for (const line of entry.lines || []) {
+      if (toIdString(line.accountId) === account.id) {
+        balance += ["Liabilities", "Equity"].includes(account.masterName)
+          ? Number(line.debit || 0) - Number(line.credit || 0)
+          : normalBalanceMovement(account.masterName, line.debit, line.credit);
+      }
+    }
+  }
+
   return roundReportMoney(balance);
 }
 
@@ -1204,6 +1229,18 @@ function calculateMasterProfit({
       const categoryMaster = coaContext.masterMap.get(toIdString(transaction.categoryId));
       if (!categoryMaster || categoryMaster.masterName !== masterName) continue;
       total += computeMasterReportSigned(masterName, transaction.transactionType, transaction.amount);
+    }
+  }
+
+  for (const entry of transactionsContext.journalEntries || []) {
+    const entryDate = new Date(entry.transactionDate);
+    if (Number.isNaN(entryDate.getTime()) || entryDate > endDate) continue;
+    if (startDate && entryDate < startDate) continue;
+    for (const line of entry.lines || []) {
+      const account = coaContext.accountMap.get(toIdString(line.accountId));
+      if (account?.masterName === masterName) {
+        total += normalBalanceMovement(masterName, line.debit, line.credit);
+      }
     }
   }
 
@@ -1587,11 +1624,17 @@ export function buildAccountTransactionsData({
     };
   };
 
-  const addContribution = (account, transaction, signedAmount) => {
+  const addContribution = (account, transaction, signedAmount, overrides = {}) => {
     const ledger = getLedger(account);
     const txnDate = new Date(transaction.transactionDate);
     if (Number.isNaN(txnDate.getTime()) || txnDate > endDate) return;
-    const debitCredit = splitDebitCredit(signedAmount);
+    const debitCredit = overrides.debit !== undefined && overrides.credit !== undefined
+      ? {
+        debit: roundReportMoney(overrides.debit),
+        credit: roundReportMoney(overrides.credit),
+        signed: signedAmount,
+      }
+      : splitDebitCredit(signedAmount);
 
     if (txnDate < startDate) {
       ledger.starting_balance = roundReportMoney(ledger.starting_balance + debitCredit.signed);
@@ -1602,16 +1645,18 @@ export function buildAccountTransactionsData({
       ? (memberNameMap.get(toIdString(transaction.customerId)) || "")
       : (transaction.vendorId || "");
     ledger.transactions.push({
-      transaction_id: toIdString(transaction._id),
+      transaction_id: overrides.transactionId || toIdString(transaction._id),
       date: formatYmd(txnDate),
       date_obj: txnDate,
       created_at: transaction.createdAt ? new Date(transaction.createdAt) : txnDate,
       account_name: account.accountName,
-      description: transaction.description || "",
-      notes: transaction.notes || "",
+      description: overrides.description ?? transaction.description ?? "",
+      notes: overrides.notes ?? transaction.notes ?? "",
       contact_name: contactName || "",
       debit: roundReportMoney(debitCredit.debit),
       credit: roundReportMoney(debitCredit.credit),
+      ...(overrides.journalEntryId ? { journal_entry_id: overrides.journalEntryId } : {}),
+      ...(overrides.journalLineId ? { journal_line_id: overrides.journalLineId } : {}),
     });
   };
 
@@ -1659,8 +1704,33 @@ export function buildAccountTransactionsData({
     }
   }
 
+  if (!contactFilter || String(contactFilter) === "all") {
+    for (const entry of transactionsContext.journalEntries || []) {
+      const entryId = toIdString(entry._id);
+      for (const line of entry.lines || []) {
+        const account = accountById.get(toIdString(line.accountId));
+        if (!account) continue;
+        const lineDescription = [entry.description, line.description].filter(Boolean).join(" · ");
+        addContribution(account, entry, Number(line.debit || 0) - Number(line.credit || 0), {
+          transactionId: `journal:${entryId}`,
+          description: lineDescription,
+          notes: entry.notes || "",
+          journalEntryId: entryId,
+          journalLineId: toIdString(line._id),
+          debit: Number(line.debit || 0),
+          credit: Number(line.credit || 0),
+        });
+      }
+    }
+  }
+
   const result = [];
   for (const ledger of ledgerMap.values()) {
+    ledger.starting_balance = normalBalanceFromDebitNet(
+      ledger.master_name,
+      ledger.starting_balance,
+    );
+    ledger.normal_balance = getNormalBalanceSide(ledger.master_name);
     const running = {
       balance: ledger.starting_balance,
       totalDebit: 0,
@@ -1678,8 +1748,8 @@ export function buildAccountTransactionsData({
     for (const row of ledger.transactions) {
       running.totalDebit += row.debit;
       running.totalCredit += row.credit;
-      running.balance += row.debit - row.credit;
-      row.balance = running.balance;
+      running.balance += normalBalanceMovement(ledger.master_name, row.debit, row.credit);
+      row.balance = roundReportMoney(running.balance);
       delete row.date_obj;
       delete row.created_at;
     }
@@ -1690,6 +1760,10 @@ export function buildAccountTransactionsData({
     ledger.total_debit = roundReportMoney(running.totalDebit);
     ledger.total_credit = roundReportMoney(running.totalCredit);
     ledger.ending_balance = roundReportMoney(running.balance);
+    const balanceChange = roundReportMoney(ledger.ending_balance - ledger.starting_balance);
+    const changeEntries = normalBalanceChangeEntries(ledger.master_name, balanceChange);
+    ledger.balance_change_debit = changeEntries.debit;
+    ledger.balance_change_credit = changeEntries.credit;
 
     if (String(accountFilter || "all") === "all" && ledger.transactions.length === 0 && Math.abs(ledger.starting_balance) < 0.01) {
       continue;
@@ -1925,6 +1999,7 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([""]);
     rows.push([account.account_name]);
     rows.push([`Under: ${account.master_name} > ${account.submenu_name}`]);
+    rows.push([`Normal balance: ${account.normal_balance === "credit" ? "Credit" : "Debit"}`]);
     rows.push([""]);
     rows.push(["Date", "Description", "Debit", "Credit", "Balance"]);
     rows.push(["Starting Balance", "", "", "", account.starting_balance.toFixed(2)]);
@@ -1947,8 +2022,8 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([
       "Balance Change",
       "",
-      (account.ending_balance - account.starting_balance).toFixed(2),
-      "",
+      account.balance_change_debit.toFixed(2),
+      account.balance_change_credit.toFixed(2),
       "",
     ]);
   }

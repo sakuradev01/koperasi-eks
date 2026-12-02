@@ -88,6 +88,26 @@ export const createTransaction = async (data) => {
   return res.data;
 };
 
+export const getJournalEntry = async (id) => {
+  const res = await api.get(`/journal-entries/${id}`);
+  return res.data;
+};
+
+export const createJournalEntry = async (data) => {
+  const res = await api.post("/journal-entries", data);
+  return res.data;
+};
+
+export const updateJournalEntry = async (id, data) => {
+  const res = await api.put(`/journal-entries/${id}`, data);
+  return res.data;
+};
+
+export const deleteJournalEntry = async (id) => {
+  const res = await api.delete(`/journal-entries/${id}`);
+  return res.data;
+};
+
 export const updateTransaction = async (id, data) => {
   const res = await api.put(`/transactions/${id}`, data, {
     headers: data instanceof FormData ? { "Content-Type": "multipart/form-data" } : {},

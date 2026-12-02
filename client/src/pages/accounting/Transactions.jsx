@@ -1,11 +1,14 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
-import { useLocation, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
 import {
   getTransactions,
+  getJournalEntry,
   createTransaction,
   updateTransaction,
   deleteTransaction,
+  deleteJournalEntry,
   toggleTransactionReviewed,
   uploadTransactions,
   getAllCategories,
@@ -253,6 +256,12 @@ function CustomerCombobox({ value, onChange, customers = [] }) {
 
 // ==================== MAIN TRANSACTIONS COMPONENT ====================
 export default function Transactions() {
+  const { userData: currentUser } = useSelector((state) => state.auth);
+  const accountingPermissions = currentUser?.permissions?.akuntansi || {};
+  const isAdmin = currentUser?.role === "admin";
+  const canCreateJournalEntry = isAdmin || accountingPermissions.create === true;
+  const canEditJournalEntry = isAdmin || accountingPermissions.edit === true;
+  const canDeleteJournalEntry = isAdmin || accountingPermissions.delete === true;
   // ===== Core Data State =====
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -268,6 +277,7 @@ export default function Transactions() {
   });
   const transactionRequestId = useRef(0);
   const location = useLocation();
+  const navigate = useNavigate();
   const [, setSearchParams] = useSearchParams();
   const isLegacyTransactionsPath = location.pathname === "/transactions" || location.pathname === "/transactions/upload";
   const [assetsAccounts, setAssetsAccounts] = useState({});
@@ -328,6 +338,7 @@ export default function Transactions() {
   // ===== Modal State =====
   const [showModal, setShowModal] = useState(false);
   const [editingTxn, setEditingTxn] = useState(null);
+  const [journalDetail, setJournalDetail] = useState(null);
   const [form, setForm] = useState({
     transactionDate: new Date().toISOString().split("T")[0],
     description: "", accountId: "", transactionType: "Deposit",
@@ -636,7 +647,10 @@ export default function Transactions() {
 
   useEffect(() => {
     if (!reportHighlightId) return;
-    const hasHighlightRow = filteredTransactions.some((txn) => String(txn._id) === String(reportHighlightId));
+    const hasHighlightRow = filteredTransactions.some((txn) => (
+      String(txn._id) === String(reportHighlightId)
+      || (txn.journalEntryId && `journal:${txn.journalEntryId}` === String(reportHighlightId))
+    ));
     if (!hasHighlightRow) return;
     const timer = setTimeout(() => {
       highlightedRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -894,6 +908,29 @@ export default function Transactions() {
     }
   };
 
+  const handleDeleteJournalEntry = async (journalEntryId) => {
+    if (!confirm("Delete this journal entry?")) return;
+    try {
+      await deleteJournalEntry(journalEntryId);
+      toast.success("Journal entry deleted");
+      setOpenRowDropdown(null);
+      refreshAfterMutation();
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to delete journal entry");
+    }
+  };
+
+  const openJournalEntry = async (journalEntryId) => {
+    setOpenRowDropdown(null);
+    try {
+      const response = await getJournalEntry(journalEntryId);
+      if (!response?.success || !response.data) throw new Error(response?.message || "Journal entry not found");
+      setJournalDetail(response.data);
+    } catch (err) {
+      toast.error(err.response?.data?.message || err.message || "Failed to load journal entry");
+    }
+  };
+
   const handleToggleReviewed = async (id) => {
     try {
       await toggleTransactionReviewed(id);
@@ -1013,7 +1050,11 @@ export default function Transactions() {
   const handleToggleMatch = async (txnId) => {
     if (!activeRecon) return;
     try {
-      const res = await toggleMatch({ reconciliationId: activeRecon._id, transactionId: txnId });
+      const transaction = filteredTransactions.find((item) => String(item._id) === String(txnId));
+      const source = transaction?.entryType === "journal_entry"
+        ? { journalEntryId: transaction.journalEntryId, journalLineId: transaction.journalLineId }
+        : { transactionId: txnId };
+      const res = await toggleMatch({ reconciliationId: activeRecon._id, ...source });
       if (res.success) {
         refreshAfterMutation();
       }
@@ -1102,6 +1143,15 @@ export default function Transactions() {
                   </svg>
                   Add Withdrawal
                 </button>
+                {canCreateJournalEntry && (
+                  <button onClick={() => { setShowAddDropdown(false); navigate("/accounting/journal-entry/create"); }}
+                    className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-pink-50 transition flex items-center gap-3">
+                    <svg className="w-5 h-5 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 5h16M4 12h16M4 19h16M8 3v4M16 10v4" />
+                    </svg>
+                    Journal Entry
+                  </button>
+                )}
                 <button onClick={() => { setShowAddDropdown(false); alert('Scan receipt feature coming soon'); }}
                   className="w-full text-left px-4 py-2.5 text-sm text-gray-700 hover:bg-pink-50 transition flex items-center gap-3">
                   <svg className="w-5 h-5 text-gray-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1331,6 +1381,7 @@ export default function Transactions() {
                     <option value="">All Types</option>
                     <option value="Deposit">Deposit</option>
                     <option value="Withdrawal">Withdrawal</option>
+                    <option value="Journal Entry">Journal Entry</option>
                   </select>
                 </div>
                 <div>
@@ -1488,7 +1539,10 @@ export default function Transactions() {
                   const isDeposit = txn.transactionType === "Deposit";
                   const invoiceId = detectInvoiceId(txn.description);
                   const isJournalEntry = txn.entryType === "journal_entry";
-                  const isReportHighlighted = reportHighlightId && String(txn._id) === String(reportHighlightId);
+                  const isReportHighlighted = reportHighlightId && (
+                    String(txn._id) === String(reportHighlightId)
+                    || (txn.journalEntryId && `journal:${txn.journalEntryId}` === String(reportHighlightId))
+                  );
                   const visibleSplitCategories = hasReportCategoryFilter
                     ? (txn.drilldownSplits || [])
                     : (txn.splitCategories || []);
@@ -1604,7 +1658,7 @@ export default function Transactions() {
                       <td className="px-3 py-3.5 text-center">
                         <div className="flex items-center justify-center gap-1">
                           {/* Receipt button */}
-                          <button
+                          {!isJournalEntry && <button
                             onClick={() => {
                               if (txn.receiptFile) window.open(`${API_URL}/uploads/transactions/${encodeURIComponent(txn.receiptFile)}`, "_blank", "noopener,noreferrer");
                               else toast("No receipt file available");
@@ -1617,7 +1671,7 @@ export default function Transactions() {
                               <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
                               <path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" />
                             </svg>
-                          </button>
+                          </button>}
 
                           {/* Reviewed toggle */}
                           {isJournalEntry ? (
@@ -1649,11 +1703,13 @@ export default function Transactions() {
                               <div className="absolute right-0 top-full mt-1 bg-white border border-gray-200 rounded-lg shadow-xl py-1 z-20 min-w-[130px]">
                                 {isJournalEntry ? (
                                   <>
-                                    <button className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">View</button>
-                                    <button className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>
-                                    <div className="border-t border-gray-100 my-1" />
-                                    <button onClick={() => handleDelete(txn._id)}
-                                      className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
+                                    <button onClick={() => openJournalEntry(txn.journalEntryId)} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">View</button>
+                                    {canEditJournalEntry && <button onClick={() => { setOpenRowDropdown(null); navigate(`/accounting/journal-entry/${txn.journalEntryId}/edit`); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>}
+                                    {canDeleteJournalEntry && <>
+                                      <div className="border-t border-gray-100 my-1" />
+                                      <button onClick={() => handleDeleteJournalEntry(txn.journalEntryId)}
+                                        className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>
+                                    </>}
                                   </>
                                 ) : (
                                   <>
@@ -1973,13 +2029,6 @@ export default function Transactions() {
                   </div>
                 )}
 
-                {/* Journal Entry Button */}
-                <button type="button"
-                  onClick={() => window.open("/accounting/journal-entry/create", "_blank")}
-                  className="w-full text-left px-4 py-2.5 border border-dashed border-gray-300 rounded-lg text-sm text-gray-600 hover:border-pink-400 hover:text-pink-600 transition">
-                  Add journal entry
-                </button>
-
                 {/* Notes */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Notes</label>
@@ -2070,6 +2119,59 @@ export default function Transactions() {
                   Upload
                 </button>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {journalDetail && (
+        <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4" onClick={() => setJournalDetail(null)}>
+          <div className="bg-white rounded-xl shadow-xl w-full max-w-4xl max-h-[90vh] flex flex-col" onClick={(event) => event.stopPropagation()}>
+            <div className="px-6 py-5 border-b border-gray-100 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-pink-600">Transaction / Journal Entry</p>
+                <h2 className="mt-1 text-xl font-bold text-gray-900">{journalDetail.description}</h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  {new Date(journalDetail.transactionDate).toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" })}
+                </p>
+              </div>
+              <button type="button" onClick={() => setJournalDetail(null)} className="text-gray-400 hover:text-gray-600" aria-label="Close journal entry details">
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto">
+              <div className="overflow-x-auto border border-gray-100 rounded-lg">
+                <table className="w-full text-sm">
+                  <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                    <tr><th className="px-4 py-3 text-left">Account</th><th className="px-4 py-3 text-left">Description</th><th className="px-4 py-3 text-right">Debit</th><th className="px-4 py-3 text-right">Credit</th></tr>
+                  </thead>
+                  <tbody>
+                    {(journalDetail.lines || []).map((line) => {
+                      const account = line.accountId && typeof line.accountId === "object" ? line.accountId : null;
+                      return (
+                        <tr key={line._id} className="border-t border-gray-100">
+                          <td className="px-4 py-3 font-medium text-gray-800">{account?.accountName || "Account"}</td>
+                          <td className="px-4 py-3 text-gray-600">{line.description || "-"}</td>
+                          <td className="px-4 py-3 text-right font-mono text-gray-800">{Number(line.debit) ? formatCurrency(line.debit) : "-"}</td>
+                          <td className="px-4 py-3 text-right font-mono text-gray-800">{Number(line.credit) ? formatCurrency(line.credit) : "-"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot className="bg-gray-50 border-t border-gray-200 font-semibold text-gray-800">
+                    <tr>
+                      <td colSpan={2} className="px-4 py-3 text-right">Total</td>
+                      <td className="px-4 py-3 text-right font-mono">{formatCurrency((journalDetail.lines || []).reduce((sum, line) => sum + Number(line.debit || 0), 0))}</td>
+                      <td className="px-4 py-3 text-right font-mono">{formatCurrency((journalDetail.lines || []).reduce((sum, line) => sum + Number(line.credit || 0), 0))}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+              {journalDetail.notes && <p className="mt-4 whitespace-pre-wrap text-sm text-gray-600"><strong>Note:</strong> {journalDetail.notes}</p>}
+            </div>
+            <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3">
+              <button type="button" onClick={() => setJournalDetail(null)} className="px-5 py-2.5 text-sm font-medium text-gray-600 border border-gray-300 rounded-full hover:bg-gray-50">Close</button>
+              {canEditJournalEntry && <button type="button" onClick={() => { const entryId = journalDetail._id; setJournalDetail(null); navigate(`/accounting/journal-entry/${entryId}/edit`); }} className="px-5 py-2.5 text-sm font-medium text-white bg-pink-600 rounded-full hover:bg-pink-700">Edit entry</button>}
             </div>
           </div>
         </div>

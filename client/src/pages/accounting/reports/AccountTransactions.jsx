@@ -267,13 +267,15 @@ export default function AccountTransactions() {
       ) : (
         payload.reportData.map((account) => {
           const balanceChange = Number(account.ending_balance || 0) - Number(account.starting_balance || 0);
-
           return (
             <div className="at-account-block" key={account.account_id}>
               <div className="at-account-header">
                 <h3 className="at-account-name">{account.account_name}</h3>
                 <p className="at-account-path">
                   Under: <span>{account.master_name}</span> &gt; <span>{account.submenu_name}</span>
+                </p>
+                <p className="at-normal-balance">
+                  Normal balance: {account.normal_balance === "credit" ? "Credit" : "Debit"}
                 </p>
               </div>
 
@@ -357,10 +359,12 @@ export default function AccountTransactions() {
                     <tr className="at-row-change">
                       <td />
                       <td>Balance Change</td>
-                      <td className={`num ${balanceChange >= 0 ? "at-positive" : "at-negative"}`}>
-                        {formatSignedMoney(balanceChange)}
+                      <td className={`num ${Number(account.balance_change_debit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
+                        {Number(account.balance_change_debit || 0) > 0 ? formatMoney(account.balance_change_debit) : ""}
                       </td>
-                      <td />
+                      <td className={`num ${Number(account.balance_change_credit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
+                        {Number(account.balance_change_credit || 0) > 0 ? formatMoney(account.balance_change_credit) : ""}
+                      </td>
                       <td />
                     </tr>
                   </tbody>

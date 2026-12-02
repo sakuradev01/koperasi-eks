@@ -107,9 +107,12 @@ export default function ReconciliationPage() {
     finally { setLoading(false); }
   };
 
-  const handleToggleMatch = async (reconciliationId, transactionId) => {
+  const handleToggleMatch = async (reconciliationId, transaction) => {
     try {
-      const res = await toggleMatch({ reconciliationId, transactionId });
+      const source = transaction.entryType === "journal_entry"
+        ? { journalEntryId: transaction.journalEntryId, journalLineId: transaction.journalLineId }
+        : { transactionId: transaction._id };
+      const res = await toggleMatch({ reconciliationId, ...source });
       if (res.success && processData) {
         setProcessData((prev) => ({
           ...prev,
@@ -117,7 +120,7 @@ export default function ReconciliationPage() {
           unmatchedCount: res.unmatchedCount,
           reconciliation: { ...prev.reconciliation, difference: res.difference, matchedBalance: res.matchedBalance },
           transactions: prev.transactions.map((t) =>
-            t._id === transactionId ? { ...t, isMatched: !t.isMatched } : t
+            t.itemId === transaction.itemId ? { ...t, isMatched: !t.isMatched } : t
           ),
         }));
       }
@@ -159,7 +162,7 @@ export default function ReconciliationPage() {
     try {
       const res = await removeReconciliationItems({
         reconciliationId: reconId,
-        transactionIds: Array.from(selectedTxns),
+        itemIds: Array.from(selectedTxns),
       });
       if (res.success) {
         toast.success("Items removed");
@@ -230,7 +233,7 @@ export default function ReconciliationPage() {
 
     const toggleSelectAll = () => {
       if (selectedTxns.size === filteredTxns.length) setSelectedTxns(new Set());
-      else setSelectedTxns(new Set(filteredTxns.map((t) => t._id)));
+      else setSelectedTxns(new Set(filteredTxns.map((t) => t.itemId)));
     };
 
     const toggleTxnSelect = (id) => {
@@ -359,7 +362,7 @@ export default function ReconciliationPage() {
                       className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
                   </th>
                   <th className="text-left px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Date</th>
-                  <th className="text-left px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
+                      <th className="text-left px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Description</th>
                   <th className="text-right px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Deposit</th>
                   <th className="text-right px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Withdrawal</th>
                   <th className="text-right px-3 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">Balance</th>
@@ -373,13 +376,13 @@ export default function ReconciliationPage() {
                   runningBalance += isDeposit ? amt : -amt;
 
                   return (
-                    <tr key={txn._id}
+                    <tr key={txn.sourceId || txn._id}
                       className={`border-b border-gray-50 hover:bg-pink-50/20 transition ${
                         txn.isMatched ? "bg-emerald-50/50 shadow-[inset_3px_0_0_theme(colors.pink.500)]" : ""
                       }`}>
                       <td className="px-4 py-3.5">
-                        <input type="checkbox" checked={selectedTxns.has(txn._id)}
-                          onChange={() => toggleTxnSelect(txn._id)}
+                        <input type="checkbox" checked={selectedTxns.has(txn.itemId)}
+                          onChange={() => toggleTxnSelect(txn.itemId)}
                           className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
                       </td>
                       <td className="px-3 py-3.5 text-gray-600 whitespace-nowrap text-xs">
@@ -401,7 +404,7 @@ export default function ReconciliationPage() {
                         {formatCurrency(runningBalance)}
                       </td>
                       <td className="px-3 py-3.5 text-center">
-                        <button onClick={() => handleToggleMatch(recon._id, txn._id)}
+                        <button onClick={() => handleToggleMatch(recon._id, txn)}
                           className={`w-8 h-8 rounded-full border-2 flex items-center justify-center transition ${
                             txn.isMatched
                               ? "border-pink-600 bg-pink-600 text-white"

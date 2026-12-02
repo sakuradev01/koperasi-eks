@@ -1,6 +1,7 @@
 import fs from "fs";
 import mongoose from "mongoose";
 import { AccountingTransaction } from "../../models/accountingTransaction.model.js";
+import { JournalEntry } from "../../models/journalEntry.model.js";
 import { TransactionSplit } from "../../models/transactionSplit.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
 import { CoaMaster } from "../../models/coaMaster.model.js";
@@ -42,6 +43,7 @@ function normalizeTransactionType(value) {
   const normalized = String(value || "").trim().toLowerCase();
   if (normalized === "deposit") return "Deposit";
   if (normalized === "withdrawal") return "Withdrawal";
+  if (normalized === "journal entry" || normalized === "journal_entry") return "Journal Entry";
   return String(value || "").trim();
 }
 
@@ -124,6 +126,50 @@ async function resolveCategoryClauses({ categoryId, categoryType, categoryName, 
   const matches = (await Promise.all(searches)).flat();
   matches.forEach(({ row, type }) => addClause(row._id, type));
   return clauses;
+}
+
+async function resolveJournalAccountIds(clauses) {
+  const accountIds = new Set();
+  const submenuIds = new Set();
+  const masterIds = new Set();
+  for (const clause of clauses || []) {
+    if (clause.categoryType === "account") accountIds.add(String(clause.categoryId));
+    else if (clause.categoryType === "submenu") submenuIds.add(String(clause.categoryId));
+    else if (clause.categoryType === "master") masterIds.add(String(clause.categoryId));
+  }
+  if (masterIds.size) {
+    const submenus = await CoaSubmenu.find({ masterId: { $in: [...masterIds] } }).select("_id").lean();
+    for (const submenu of submenus) submenuIds.add(String(submenu._id));
+  }
+  if (submenuIds.size) {
+    const accounts = await CoaAccount.find({ submenuId: { $in: [...submenuIds] } }).select("_id").lean();
+    for (const account of accounts) accountIds.add(String(account._id));
+  }
+  return [...accountIds];
+}
+
+function compareRowsBySort(a, b, sort) {
+  for (const [field, direction] of Object.entries(sort || {})) {
+    let left;
+    let right;
+    if (field === "_id") {
+      left = String(a.entryType === "journal_entry" ? a.journalEntryId : a._id);
+      right = String(b.entryType === "journal_entry" ? b.journalEntryId : b._id);
+    } else {
+      left = field === "amount" ? Number(a.amount || 0) : a[field];
+      right = field === "amount" ? Number(b.amount || 0) : b[field];
+    }
+    if (field === "transactionDate" || field === "createdAt") {
+      left = new Date(left || 0).getTime();
+      right = new Date(right || 0).getTime();
+    }
+    if (left === right) continue;
+    const comparison = typeof left === "number" && typeof right === "number"
+      ? left - right
+      : String(left ?? "").localeCompare(String(right ?? ""), undefined, { sensitivity: "base" });
+    if (comparison) return comparison * direction;
+  }
+  return String(a._id).localeCompare(String(b._id));
 }
 
 function normalizeSplits(rawSplits) {
@@ -313,15 +359,18 @@ export const getTransactions = async (req, res) => {
     });
 
     // List read: paginate + batch enrich (no per-row N+1)
-    const transactionQuery = AccountingTransaction.find(filter)
+    const includeTransactions = transactionType !== "Journal Entry";
+    const includeJournalEntries = !["Deposit", "Withdrawal"].includes(transactionType) && !reviewed;
+    const transactionFilter = includeTransactions ? filter : { ...filter, _id: { $in: [] } };
+    const transactionQuery = AccountingTransaction.find(transactionFilter)
       .populate("accountId", "accountName accountCode currency balance")
       .populate("salesTaxId", "taxName abbreviation taxRate")
       .populate("customerId", "name uuid email")
       .sort(sort);
-    if (!isAll) transactionQuery.skip((page - 1) * limit).limit(limit);
+    if (!isAll) transactionQuery.limit(page * limit);
 
-    const [totalItems, transactions] = await Promise.all([
-      AccountingTransaction.countDocuments(filter),
+    const [totalTransactionItems, transactions] = await Promise.all([
+      includeTransactions ? AccountingTransaction.countDocuments(filter) : 0,
       transactionQuery.lean(),
     ]);
 
@@ -350,6 +399,7 @@ export const getTransactions = async (req, res) => {
       accounts,
       ledgerBalances,
       historyRows,
+      journalLedgerEntries,
       categoryDirectHistory,
       categorySplitParents,
       categorySplitRows,
@@ -403,6 +453,11 @@ export const getTransactions = async (req, res) => {
             .sort({ transactionDate: -1, createdAt: -1, _id: -1 })
             .lean()
         : [],
+      ledgerAccountIds.length && !categoryAccountIds.length
+        ? JournalEntry.find({ "lines.accountId": { $in: ledgerAccountIds } })
+            .select("_id transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
+            .lean()
+        : [],
       categoryAccountIds.length && categoryMovementClauses.length
         ? AccountingTransaction.find({
             $and: [
@@ -429,7 +484,30 @@ export const getTransactions = async (req, res) => {
         : [],
     ]);
 
-    const runningBalances = calculateRunningBalances({ ledgerBalances, historyRows });
+    const ledgerBalanceByAccount = new Map(ledgerBalances.map((row) => [String(row._id), Number(row.balance) || 0]));
+    const journalHistoryRows = [];
+    for (const entry of journalLedgerEntries) {
+      for (const line of entry.lines || []) {
+        const accountId = String(line.accountId);
+        if (!ledgerBalanceByAccount.has(accountId)) continue;
+        const debit = Number(line.debit) || 0;
+        const credit = Number(line.credit) || 0;
+        const signedAmount = debit - credit;
+        ledgerBalanceByAccount.set(accountId, ledgerBalanceByAccount.get(accountId) + signedAmount);
+        journalHistoryRows.push({
+          _id: `journal:${entry._id}:${line._id}`,
+          accountId,
+          transactionDate: entry.transactionDate,
+          createdAt: entry.createdAt,
+          transactionType: signedAmount >= 0 ? "Deposit" : "Withdrawal",
+          amount: Math.abs(signedAmount),
+        });
+      }
+    }
+    const runningBalances = calculateRunningBalances({
+      ledgerBalances: [...ledgerBalanceByAccount].map(([_id, balance]) => ({ _id, balance })),
+      historyRows: [...historyRows, ...journalHistoryRows],
+    });
 
     const masterMap = new Map(masters.map((m) => [String(m._id), m.masterName]));
     const submenuMap = new Map(submenus.map((s) => [String(s._id), s.submenuName]));
@@ -528,9 +606,186 @@ export const getTransactions = async (req, res) => {
       return obj;
     });
 
+    let journalRows = [];
+    if (includeJournalEntries) {
+      const journalConditions = [];
+      const startDate = dateFrom ? new Date(dateFrom) : null;
+      const endDate = dateTo ? new Date(dateTo) : null;
+      if (startDate && !Number.isNaN(startDate.getTime())) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) startDate.setUTCHours(0, 0, 0, 0);
+      }
+      if (endDate && !Number.isNaN(endDate.getTime())) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) endDate.setUTCHours(23, 59, 59, 999);
+      }
+      if ((startDate && !Number.isNaN(startDate.getTime())) || (endDate && !Number.isNaN(endDate.getTime()))) {
+        const transactionDate = {};
+        if (startDate && !Number.isNaN(startDate.getTime())) transactionDate.$gte = startDate;
+        if (endDate && !Number.isNaN(endDate.getTime())) transactionDate.$lte = endDate;
+        journalConditions.push({ transactionDate });
+      }
+      if (account) journalConditions.push({ "lines.accountId": account });
+      if (accountFilterActive) {
+        journalConditions.push(accountIds.length
+          ? { "lines.accountId": { $in: accountIds } }
+          : { _id: { $in: [] } });
+      }
+
+      const categoryGroups = [];
+      if (categoryFilterActive) {
+        const journalClauses = categoryType === "account" && categoryId
+          ? categoryClauses.filter((clause) => clause.categoryType === "account" && String(clause.categoryId) === String(categoryId))
+          : categoryClauses;
+        categoryGroups.push(journalClauses);
+      }
+      if (pageCategoryFilterActive) categoryGroups.push(pageCategoryClauses);
+      const categoryAccountGroups = [];
+      for (const clauses of categoryGroups) {
+        const matchingAccountIds = await resolveJournalAccountIds(clauses);
+        categoryAccountGroups.push(matchingAccountIds.map(String));
+        journalConditions.push(matchingAccountIds.length
+          ? { "lines.accountId": { $in: matchingAccountIds } }
+          : { _id: { $in: [] } });
+      }
+
+      let displayAccountIds = null;
+      if (account) displayAccountIds = new Set([String(account)]);
+      else if (accountFilterActive) displayAccountIds = new Set(accountIds.map(String));
+      else if (categoryAccountGroups.length) displayAccountIds = new Set(categoryAccountGroups[0]);
+
+      const numericSearch = /^-?\d+(?:\.\d+)?$/.test(searchText) ? Number(searchText) : null;
+      if (searchText && numericSearch === null) {
+        const pattern = new RegExp(escapeRegExp(searchText), "i");
+        const [matchingAccounts, matchingCategories] = await Promise.all([
+          CoaAccount.find({ $or: [{ accountName: pattern }, { accountCode: pattern }] }).select("_id").lean(),
+          resolveCategoryClauses({ categoryName: searchText, partialName: true }),
+        ]);
+        const matchingCategoryAccountIds = await resolveJournalAccountIds(matchingCategories);
+        const matchingAccountIds = [...new Set([
+          ...matchingAccounts.map((row) => String(row._id)),
+          ...matchingCategoryAccountIds.map(String),
+        ])];
+        const clauses = [{ description: pattern }, { notes: pattern }, { "lines.description": pattern }];
+        if (matchingAccountIds.length) clauses.push({ "lines.accountId": { $in: matchingAccountIds } });
+        journalConditions.push({ $or: clauses });
+      }
+      const journalMongoFilter = journalConditions.length ? { $and: journalConditions } : {};
+      const journalEntries = await JournalEntry.find(journalMongoFilter)
+        .populate({
+          path: "lines.accountId",
+          select: "accountName accountCode currency submenuId",
+          populate: {
+            path: "submenuId",
+            select: "submenuName masterId",
+            populate: { path: "masterId", select: "masterName" },
+          },
+        })
+        .sort({ transactionDate: -1, createdAt: -1, _id: -1 })
+        .lean();
+      const descriptionPattern = description ? new RegExp(escapeRegExp(description), "i") : null;
+      const searchPattern = searchText ? new RegExp(escapeRegExp(searchText), "i") : null;
+      const minimumAmount = amountMin === null ? null : Number(amountMin);
+      const maximumAmount = amountMax === null ? null : Number(amountMax);
+
+      journalRows = journalEntries.flatMap((entry) => {
+        const lines = (entry.lines || []).map((line) => ({
+          ...line,
+          accountName: line.accountId?.accountName || "",
+        }));
+        const amount = lines.reduce((sum, line) => sum + (Number(line.debit) || 0), 0);
+        if (descriptionPattern && !descriptionPattern.test(entry.description || "")) return [];
+        if (searchPattern) {
+          const searchableText = [entry.description, entry.notes, ...lines.flatMap((line) => [
+            line.description,
+            line.accountName,
+            line.accountId?.accountCode,
+            line.accountId?.submenuId?.submenuName,
+            line.accountId?.submenuId?.masterId?.masterName,
+          ])]
+            .filter(Boolean)
+            .join(" ");
+          const textMatches = searchPattern.test(searchableText);
+          const amountMatches = numericSearch !== null && (
+            Math.abs(amount - numericSearch) < 0.01
+            || lines.some((line) => Math.abs(Number(line.debit || line.credit || 0) - numericSearch) < 0.01)
+          );
+          if (!textMatches && !amountMatches) return [];
+        }
+
+        const id = String(entry._id);
+        const visibleLines = displayAccountIds
+          ? lines.filter((line) => displayAccountIds.has(String(line.accountId?._id || line.accountId)))
+          : [null];
+        return visibleLines.flatMap((line) => {
+          const lineAmount = line ? Math.max(Number(line.debit) || 0, Number(line.credit) || 0) : amount;
+          if (minimumAmount !== null && Number.isFinite(minimumAmount) && lineAmount < minimumAmount) return [];
+          if (maximumAmount !== null && Number.isFinite(maximumAmount) && lineAmount > maximumAmount) return [];
+          const lineId = line ? String(line._id) : "";
+          const debit = Number(line?.debit) || 0;
+          const credit = Number(line?.credit) || 0;
+          return [{
+            _id: line ? `journal:${id}:${lineId}` : `journal:${id}`,
+            journalEntryId: id,
+            journalLineId: lineId || null,
+            entryType: "journal_entry",
+            transactionType: line ? (debit > 0 ? "Deposit" : "Withdrawal") : "Journal Entry",
+            transactionDate: entry.transactionDate,
+            createdAt: entry.createdAt,
+            description: line ? [entry.description, line.description].filter(Boolean).join(" · ") : entry.description,
+            notes: entry.notes || "",
+            amount: line ? lineAmount : amount,
+            accountId: line?.accountId || { accountName: "Multiple accounts", currency: "Rp" },
+            categoryName: "Journal Entry",
+            journalLines: lines,
+            runningBalance: null,
+            reviewed: null,
+          }];
+        });
+      });
+
+      const entryIds = journalRows.map((row) => row.journalEntryId);
+      const matchedJournalItems = entryIds.length
+        ? await BankReconciliationItem.find({ journalEntryId: { $in: entryIds }, isMatched: true })
+            .select("journalEntryId journalLineId")
+            .lean()
+        : [];
+      const reconciledJournalLines = new Set(matchedJournalItems.map((item) => `${item.journalEntryId}:${item.journalLineId || ""}`));
+      journalRows = journalRows.map((row) => ({
+        ...row,
+        isReconciled: row.journalLineId
+          ? reconciledJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`)
+          : matchedJournalItems.some((item) => String(item.journalEntryId) === row.journalEntryId),
+      }));
+    }
+
+    const activeReconciliation = account
+      ? await BankReconciliation.findOne({ accountId: account, status: "in_progress" }).select("_id").lean()
+      : null;
+    const activeReconciliationItems = activeReconciliation
+      ? await BankReconciliationItem.find({ reconciliationId: activeReconciliation._id, isMatched: true })
+          .select("transactionId journalEntryId journalLineId")
+          .lean()
+      : [];
+    const activeTransactions = new Set(activeReconciliationItems.filter((item) => item.transactionId).map((item) => String(item.transactionId)));
+    const activeJournalLines = new Set(activeReconciliationItems
+      .filter((item) => item.journalEntryId && item.journalLineId)
+      .map((item) => `${item.journalEntryId}:${item.journalLineId}`));
+    const rowsWithMatchStatus = [
+      ...enriched.map((row) => ({ ...row, isMatched: activeTransactions.has(String(row._id)) })),
+      ...journalRows.map((row) => ({
+        ...row,
+        isMatched: Boolean(row.journalLineId && activeJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`)),
+      })),
+    ];
+
+    const totalItems = totalTransactionItems + journalRows.length;
+    const combinedRows = rowsWithMatchStatus.sort((left, right) => compareRowsBySort(left, right, sort));
+    const data = isAll
+      ? combinedRows
+      : combinedRows.slice((page - 1) * limit, page * limit);
+
     res.status(200).json({
       success: true,
-      data: enriched,
+      data,
       pagination: {
         currentPage: isAll ? 1 : page,
         totalPages: isAll ? 1 : Math.max(Math.ceil(totalItems / limit), 1),

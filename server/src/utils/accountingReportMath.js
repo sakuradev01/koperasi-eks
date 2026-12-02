@@ -14,6 +14,39 @@ export function roundReportMoney(value) {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
 }
 
+export function getNormalBalanceSide(masterName) {
+  return ["Liabilities", "Equity", "Income"].includes(masterName)
+    ? "credit"
+    : "debit";
+}
+
+export function normalBalanceFromDebitNet(masterName, debitNet) {
+  const value = Number(debitNet || 0);
+  return roundReportMoney(
+    getNormalBalanceSide(masterName) === "credit" ? -value : value,
+  );
+}
+
+export function normalBalanceMovement(masterName, debit, credit) {
+  const debitAmount = Number(debit || 0);
+  const creditAmount = Number(credit || 0);
+  return roundReportMoney(
+    getNormalBalanceSide(masterName) === "credit"
+      ? creditAmount - debitAmount
+      : debitAmount - creditAmount,
+  );
+}
+
+export function normalBalanceChangeEntries(masterName, change) {
+  const amount = roundReportMoney(Number(change || 0));
+  const increase = Math.max(amount, 0);
+  const decrease = Math.max(-amount, 0);
+
+  return getNormalBalanceSide(masterName) === "credit"
+    ? { debit: decrease, credit: increase }
+    : { debit: increase, credit: decrease };
+}
+
 export function cashFlowMovement(transactionType, amount) {
   const signedAmount = money(amount);
   if (transactionType === "Deposit") return signedAmount;
@@ -170,6 +203,7 @@ export function buildAccountBalanceSnapshot({
   masters = [],
   transactions = [],
   splits = [],
+  journalEntries = [],
 } = {}) {
   const accountsById = new Map();
   const rows = new Map();
@@ -262,6 +296,18 @@ export function buildAccountBalanceSnapshot({
       }
     } else if (transaction.categoryId && transaction.categoryType) {
       addCategoryPosting(transaction.categoryId, transaction.categoryType, transaction, transaction.amount);
+    }
+  }
+
+  for (const entry of journalEntries) {
+    const entryId = idOf(entry._id);
+    for (const line of entry.lines || []) {
+      const accountId = idOf(line.accountId);
+      const account = accountsById.get(accountId);
+      const row = rows.get(accountId);
+      if (!account || !row) continue;
+      row.balance += normalBalanceMovement(account.masterName, line.debit, line.credit);
+      markActivity(row, entryId);
     }
   }
 
