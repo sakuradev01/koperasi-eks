@@ -17,7 +17,9 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const snapshotDir = path.resolve(
   readArg("--snapshot-dir") || process.env.RIPL_SNAPSHOT_DIR || path.join(scriptDir, "ripl-history-snapshots"),
 );
-const manifest = JSON.parse(await fs.readFile(path.join(snapshotDir, "manifest.json"), "utf8"));
+const manifestText = await fs.readFile(path.join(snapshotDir, "manifest.json"), "utf8");
+const manifestHash = hashRiplContent(manifestText);
+const manifest = JSON.parse(manifestText);
 const snapshots = [];
 for (const item of manifest.snapshots || []) {
   const content = await fs.readFile(path.join(snapshotDir, item.file), "utf8");
@@ -52,6 +54,11 @@ if (!conf.mongodbUri) {
 
 await mongoose.connect(conf.mongodbUri);
 try {
+  const completedImport = await RiplMaster.findOne({ historicalImportManifestHash: manifestHash }).select("versionKey").lean();
+  if (completedImport) {
+    console.log(JSON.stringify({ mode: "SKIP", reason: "audited RIPL history already imported", manifestHash, versionKey: completedImport.versionKey }, null, 2));
+    process.exitCode = 0;
+  } else {
   const existingActive = await RiplMaster.findOne({ status: "active" }).select("versionKey").lean();
   const latestSnapshot = snapshots.find((item) => item.status === "active");
   if (!latestSnapshot) throw new Error("The audited snapshot manifest has no latest dated RIPL entry.");
@@ -150,7 +157,12 @@ try {
       );
     }
     if (acceptanceOps.length) await MemberRiplAcceptance.bulkWrite(acceptanceOps, { ordered: false });
+    await RiplMaster.updateOne(
+      { versionKey: latestSnapshot.versionKey, contentHash: latestSnapshot.contentHash },
+      { $set: { historicalImportManifestHash: manifestHash } },
+    );
     console.log("RIPL versions and historical member acceptance receipts were upserted; member registration/status/balance fields were not changed.");
+  }
   }
 } finally {
   await mongoose.disconnect();

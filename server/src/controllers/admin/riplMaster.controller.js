@@ -5,7 +5,7 @@ import { MemberRiplAcceptance } from "../../models/memberRiplAcceptance.model.js
 import { MemberRiplRequirement } from "../../models/memberRiplRequirement.model.js";
 import { getActiveRipl, hashRiplContent, requestMemberRipl, cancelMemberRiplRequirement, refreshPendingRiplRequirements } from "../../services/ripl.service.js";
 
-const actorId = (req) => req.user?._id || req.user?.id || null;
+const actorId = (req) => req.user?.userId || req.user?._id || req.user?.id || null;
 const safeError = (res, error) => res.status(error.statusCode || 500).json({ success: false, code: error.code || "RIPL_ERROR", message: error.statusCode ? error.message : "Permintaan RIPL gagal diproses." });
 
 export async function listRiplVersions(_req, res) {

@@ -448,6 +448,16 @@ const getStudentDashboardSavings = asyncHandler(async (req, res) => {
       });
     }
 
+    const riplState = await getMemberRiplState(member.uuid, member);
+    if (riplState.reacceptanceRequired) {
+      return res.status(409).json({
+        success: false,
+        code: "RIPL_REACCEPTANCE_REQUIRED",
+        requiredVersion: riplState.requiredVersionKey,
+        message: "Setujui RIPL terbaru terlebih dahulu untuk melanjutkan akses tabungan.",
+      });
+    }
+
     if (getEffectiveMembershipStatus(member) !== "active") {
       return res.status(200).json([]);
     }

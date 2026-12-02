@@ -8,6 +8,7 @@ const riplMasterSchema = new Schema({
   contentHash: { type: String, required: true, index: true },
   status: { type: String, enum: ["draft", "active", "archived"], default: "draft" },
   imported: { type: Boolean, default: false },
+  historicalImportManifestHash: { type: String, default: "", trim: true },
   historicalFrom: { type: Date, default: null },
   historicalTo: { type: Date, default: null },
   createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

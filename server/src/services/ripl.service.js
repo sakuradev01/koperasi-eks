@@ -135,9 +135,35 @@ export async function acceptMemberRipl({ uuid, memberId, versionKey, signaturePa
       receipt = await MemberRiplAcceptance.findOne({ memberUuid: uuid, versionKey }).lean();
     }
   }
-  await Member.updateOne({ _id: member._id }, { $set: { riplText: active.content, riplVersion: versionKey, riplAgreedAt: receipt?.acceptedAt || acceptedAt, signatureImage: receipt?.signatureImage || signaturePath } });
-  await MemberRiplRequirement.updateOne({ _id: requirement._id, status: "pending" }, { $set: { status: "completed", completedAt: receipt?.acceptedAt || acceptedAt, acceptanceId: receipt?._id || null } });
-  return { success: true, data: { versionKey, acceptedAt: receipt?.acceptedAt || acceptedAt } };
+  const completedAt = receipt?.acceptedAt || acceptedAt;
+  const completion = await MemberRiplRequirement.updateOne(
+    { _id: requirement._id, status: "pending", requiredVersionKey: versionKey },
+    { $set: { status: "completed", completedAt, acceptanceId: receipt?._id || null } },
+  );
+  if (!completion.matchedCount) {
+    return { success: false, code: "RIPL_VERSION_MISMATCH", statusCode: 409, message: "Versi RIPL berubah. Muat ulang halaman sebelum menyetujui." };
+  }
+
+  try {
+    const memberUpdate = await Member.updateOne(
+      { _id: member._id },
+      { $set: { riplText: active.content, riplVersion: versionKey, riplAgreedAt: completedAt, signatureImage: receipt?.signatureImage || signaturePath } },
+    );
+    if (!memberUpdate.matchedCount) {
+      await MemberRiplRequirement.updateOne(
+        { _id: requirement._id, status: "completed", requiredVersionKey: versionKey, acceptanceId: receipt?._id || null },
+        { $set: { status: "pending", completedAt: null, acceptanceId: null } },
+      );
+      return { success: false, code: "MEMBER_NOT_FOUND", statusCode: 404, message: "Anggota tidak ditemukan." };
+    }
+  } catch (error) {
+    await MemberRiplRequirement.updateOne(
+      { _id: requirement._id, status: "completed", requiredVersionKey: versionKey, acceptanceId: receipt?._id || null },
+      { $set: { status: "pending", completedAt: null, acceptanceId: null } },
+    ).catch(() => {});
+    throw error;
+  }
+  return { success: true, data: { versionKey, acceptedAt: completedAt } };
 }
 
 export async function getMemberRiplSummaryMap(members = []) {
