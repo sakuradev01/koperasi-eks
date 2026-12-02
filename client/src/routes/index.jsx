@@ -8,6 +8,7 @@ import AuthLayout from "../Layout/AuthLayout";
 import Login from "../pages/Login.jsx";
 import Dashboard from "../pages/Dashboard.jsx";
 import Members from "../pages/Members.jsx";
+import RiplMaster from "../pages/RiplMaster.jsx";
 import MemberRegistrationRejections from "../pages/MemberRegistrationRejections.jsx";
 import MemberDetail from "../pages/MemberDetail.jsx";
 import SavingsWithdrawals from "../pages/SavingsWithdrawals.jsx";
@@ -73,6 +74,7 @@ const router = createBrowserRouter(
         <Route path="/" element={<Dashboard />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="/master/anggota" element={<Members />} />
+        <Route path="/master/ripl" element={<RiplMaster />} />
         <Route path="/master/anggota/riwayat-penolakan" element={<MemberRegistrationRejections />} />
         <Route path="/master/anggota/:uuid" element={<MemberDetail />} />
         <Route path="/master/produk" element={<Products />} />

@@ -12,6 +12,7 @@ const FEATURE_PERMISSIONS = [
   { key: "laporan", label: "Laporan" },
   { key: "invoice", label: "Invoice" },
   { key: "anggota", label: "Anggota (Master Data)" },
+  { key: "riplMaster", label: "RIPL Master" },
   { key: "produkSimpanan", label: "Produk Simpanan (Master Data)" },
   { key: "produkPinjaman", label: "Produk Pinjaman (Master Data)" },
   { key: "expenses", label: "Expenses" },

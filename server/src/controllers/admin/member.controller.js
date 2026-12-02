@@ -28,6 +28,7 @@ import {
   formatInvoiceStatusCounts,
   matchesInvoiceStatusFilter,
 } from "../../utils/invoiceStatus.js";
+import { getMemberRiplState, getMemberRiplSummaryMap } from "../../services/ripl.service.js";
 
 const getInvoiceStatusCounts = async (memberIds) => {
   if (!memberIds.length) return new Map();
@@ -169,6 +170,11 @@ const getAllMembers = asyncHandler(async (req, res) => {
     .sort({ createdAt: -1 })
     .lean();
 
+  const riplFacts = members.length
+    ? await Member.find({ _id: { $in: members.map((member) => member._id) } }).select("uuid riplText riplVersion").lean()
+    : [];
+  const riplStateByUuid = await getMemberRiplSummaryMap(riplFacts);
+
   const invoiceStatusCountsByMember = await getInvoiceStatusCounts(members.map((member) => member._id));
   let filteredMembers = members.filter((member) => matchesInvoiceStatusFilter(
     invoiceStatusCountsByMember.get(String(member._id)) || {},
@@ -211,6 +217,7 @@ const getAllMembers = asyncHandler(async (req, res) => {
     totalSavings: savingsMap.get(String(m._id)) || 0,
     savingsWithdrawal: withdrawalByMember.get(String(m._id)) || null,
     savingsWithdrawalStatus: withdrawalByMember.get(String(m._id))?.status || "none",
+    riplState: riplStateByUuid.get(m.uuid) || { status: "not_configured", reacceptanceRequired: false },
   }));
 
   res.status(200).json({
@@ -246,6 +253,7 @@ const getMemberByUuid = asyncHandler(async (req, res) => {
   memberData.membershipStatus = getEffectiveMembershipStatus(member);
   memberData.membershipStatusRaw = normalizeMembershipStatus(member.membershipStatus) || null;
   memberData.membershipStatusClassification = getMembershipClassification(member);
+  memberData.riplState = await getMemberRiplState(member.uuid, memberData);
   if (member.hasUpgraded && member.currentUpgradeId) {
     memberData.upgradeInfo = member.currentUpgradeId;
   }
@@ -280,9 +288,6 @@ const createMember = asyncHandler(async (req, res) => {
     livenessLeftImage,
     livenessRightImage,
     faceMatchScore,
-    riplText,
-    riplVersion,
-    riplAgreedAt,
     membershipStatus,
   } = req.body;
 
@@ -369,9 +374,9 @@ const createMember = asyncHandler(async (req, res) => {
     livenessLeftImage: livenessLeftImage || "",
     livenessRightImage: livenessRightImage || "",
     faceMatchScore: faceMatchScore ?? null,
-    riplText: riplText || "",
-    riplVersion: riplVersion || "",
-    riplAgreedAt: riplAgreedAt ? new Date(riplAgreedAt) : null,
+    riplText: "",
+    riplVersion: "",
+    riplAgreedAt: null,
     isVerified: true,
     registrationStatus: "approved",
     registrationSource: "admin",
@@ -417,9 +422,6 @@ const updateMember = asyncHandler(async (req, res) => {
     livenessLeftImage,
     livenessRightImage,
     faceMatchScore,
-    riplText,
-    riplVersion,
-    riplAgreedAt,
     membershipStatus,
   } = req.body;
 
@@ -488,9 +490,6 @@ const updateMember = asyncHandler(async (req, res) => {
   if (livenessLeftImage !== undefined) member.livenessLeftImage = livenessLeftImage || "";
   if (livenessRightImage !== undefined) member.livenessRightImage = livenessRightImage || "";
   if (faceMatchScore !== undefined) member.faceMatchScore = faceMatchScore ?? null;
-  if (riplText !== undefined) member.riplText = riplText || "";
-  if (riplVersion !== undefined) member.riplVersion = riplVersion || "";
-  if (riplAgreedAt !== undefined) member.riplAgreedAt = riplAgreedAt ? new Date(riplAgreedAt) : null;
   if (membershipStatus !== undefined) {
     member.membershipStatus = membershipStatus === ""
       ? undefined

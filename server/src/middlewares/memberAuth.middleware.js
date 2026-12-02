@@ -31,7 +31,7 @@ export const verifyMemberToken = asyncHandler(async (req, res, next) => {
       });
     }
 
-    req.member = decoded;
+    req.member = { ...decoded, uuid: member.uuid };
     next();
   } catch (error) {
     console.error("Member token verification error:", error);

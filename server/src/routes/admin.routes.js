@@ -101,6 +101,7 @@ import financeExportRoutes from "./financeExport.routes.js";
 import invoiceRoutes from "./invoice.routes.js";
 import invoiceProductRoutes from "./invoiceProduct.routes.js";
 import tosRoutes from "./tos.routes.js";
+import riplMasterRoutes from "./riplMaster.routes.js";
 import {
   getAccountsByType,
   getAccountDetail,
@@ -142,6 +143,7 @@ const withdrawalProofUpload = multer({
 });
 
 const router = express.Router();
+router.use("/", riplMasterRoutes);
 const createSavings = createSavingsHandler(createMongooseAdminSavingsCreator());
 const updateSavings = updateSavingsHandler(createMongooseAdminSavingsUpdate());
 const deleteSavings = deleteSavingsHandler(createMongooseAdminSavingsDeletion());

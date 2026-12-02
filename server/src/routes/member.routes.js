@@ -17,6 +17,8 @@ import {
   createMongooseMemberSavingsSubmission,
 } from "../modules/savings/infrastructure/mongooseMemberSavingsSubmission.js";
 import { verifyMemberToken } from "../middlewares/memberAuth.middleware.js";
+import { acceptMemberRiplController } from "../controllers/member/ripl.controller.js";
+import { requireCurrentRiplAcceptance } from "../services/ripl.service.js";
 import {
   getMemberSavingsWithdrawalState,
   submitMemberSavingsWithdrawal,
@@ -87,14 +89,15 @@ router.get("/auth/me", verifyMemberToken, getCurrentMember);
 router.patch("/profile/address", verifyMemberToken, updateMemberAddress);
 router.patch("/profile/identity", verifyMemberToken, updateMemberIdentity);
 router.get("/invoices", verifyMemberToken, getAuthenticatedMemberInvoices);
+router.post("/ripl-acceptance", verifyMemberToken, acceptMemberRiplController);
 // Savings routes
-router.get("/savings", verifyMemberToken, getMemberSavings);
-router.post("/savings", verifyMemberToken, upload.single("proofFile"), createMemberSaving);
-router.get("/savings/summary", verifyMemberToken, getMemberSavingsSummary);
-router.get("/savings/:id", verifyMemberToken, getMemberSavingById);
-router.get("/savings-withdrawals/current", verifyMemberToken, getMemberSavingsWithdrawalState);
-router.post("/savings-withdrawals", verifyMemberToken, submitMemberSavingsWithdrawal);
-router.get("/savings-withdrawals/:id/proofs/:proofId", verifyMemberToken, streamMemberSavingsWithdrawalProof);
+router.get("/savings", verifyMemberToken, requireCurrentRiplAcceptance, getMemberSavings);
+router.post("/savings", verifyMemberToken, requireCurrentRiplAcceptance, upload.single("proofFile"), createMemberSaving);
+router.get("/savings/summary", verifyMemberToken, requireCurrentRiplAcceptance, getMemberSavingsSummary);
+router.get("/savings/:id", verifyMemberToken, requireCurrentRiplAcceptance, getMemberSavingById);
+router.get("/savings-withdrawals/current", verifyMemberToken, requireCurrentRiplAcceptance, getMemberSavingsWithdrawalState);
+router.post("/savings-withdrawals", verifyMemberToken, requireCurrentRiplAcceptance, submitMemberSavingsWithdrawal);
+router.get("/savings-withdrawals/:id/proofs/:proofId", verifyMemberToken, requireCurrentRiplAcceptance, streamMemberSavingsWithdrawalProof);
 
 // Loan routes
 router.use("/loans", loanRoutes);

@@ -47,8 +47,10 @@ jobs:
             PREV_SHA="$(git_safe rev-parse HEAD 2>/dev/null || true)"
             TARGET_SHA="$(git_safe rev-parse "$TARGET_REF")"
             CHANGED_FILES=""
+            RUN_RIPL_IMPORT=0
             if [ "$FRESH_CLONE" = "0" ] && [ -n "$PREV_SHA" ] && [ "$PREV_SHA" != "$TARGET_SHA" ]; then
               CHANGED_FILES="$(git_safe diff --name-only "$PREV_SHA" "$TARGET_SHA" || true)"
+              echo "$CHANGED_FILES" | grep -qE '^server/scripts/import-ripl-history\.js$|^server/scripts/ripl-history-snapshots/' && RUN_RIPL_IMPORT=1 || true
             fi
             git_safe checkout "$BRANCH" || git_safe checkout main
             git_safe reset --hard "$TARGET_REF"
@@ -163,6 +165,31 @@ jobs:
                 echo "❌ API container stopped after deploy. Last logs:"
                 podman logs --tail=200 api || true
                 exit 1
+              fi
+              if [ "$RUN_RIPL_IMPORT" = "1" ]; then
+                API_READY=0
+                for attempt in $(seq 1 30); do
+                  API_PROBE="$(curl --silent --show-error --max-time 3 --write-out $'\n%{http_code}' http://127.0.0.1:5000/api/public/ripl/active 2>/dev/null || true)"
+                  API_READY_CODE="${API_PROBE##*$'\n'}"
+                  API_READY_BODY="${API_PROBE%$'\n'*}"
+                  case "$API_READY_CODE" in
+                    200)
+                      printf '%s' "$API_READY_BODY" | grep -qE '"success"[[:space:]]*:[[:space:]]*true' && API_READY=1 || true
+                      ;;
+                    404)
+                      printf '%s' "$API_READY_BODY" | grep -qE '"code"[[:space:]]*:[[:space:]]*"RIPL_NOT_CONFIGURED"' && API_READY=1 || true
+                      ;;
+                  esac
+                  [ "$API_READY" = "1" ] && break
+                  sleep 2
+                done
+                if [ "$API_READY" != "1" ]; then
+                  echo "❌ API did not become ready for the historical RIPL import"
+                  podman logs --tail=200 api || true
+                  exit 1
+                fi
+                echo "Importing audited historical RIPL versions and member receipts"
+                podman exec api node scripts/import-ripl-history.js --apply
               fi
             else
               echo "Backend unchanged, skip rebuild/restart"

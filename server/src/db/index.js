@@ -15,12 +15,20 @@ import { TransactionSplit } from "../models/transactionSplit.model.js";
 import { BankReconciliation } from "../models/bankReconciliation.model.js";
 import { BankReconciliationItem } from "../models/bankReconciliationItem.model.js";
 import { SalesTax } from "../models/salesTax.model.js";
+import { RiplMaster } from "../models/riplMaster.model.js";
+import { MemberRiplRequirement } from "../models/memberRiplRequirement.model.js";
+import { MemberRiplAcceptance } from "../models/memberRiplAcceptance.model.js";
 
 const connectDB = async () => {
   try {
     const connectionInstance = await mongoose.connect(conf.mongodbUri, {
       //options
     });
+    await Promise.all([
+      RiplMaster.createIndexes(),
+      MemberRiplRequirement.createIndexes(),
+      MemberRiplAcceptance.createIndexes(),
+    ]);
     console.log(
       `✅ MongoDB connected! DB Host: ${connectionInstance.connection.host}`
     );

@@ -14,6 +14,7 @@ const DEFAULT_OPERATOR_PERMISSIONS = {
   laporan: { view: false, create: false, edit: false, delete: false },
   invoice: { view: false, create: false, edit: false, delete: false },
   anggota: { view: false, create: false, edit: false, delete: false },
+  riplMaster: { view: false, create: false, edit: false, delete: false },
   produkSimpanan: { view: false, create: false, edit: false, delete: false },
   produkPinjaman: { view: false, create: false, edit: false, delete: false },
   expenses: { view: false, create: false, edit: false, delete: false },

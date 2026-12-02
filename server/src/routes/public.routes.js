@@ -28,6 +28,10 @@ import {
   getEffectiveMembershipStatus,
   getMembershipStatusMessage,
 } from "../utils/membershipStatus.js";
+import { getPublicActiveRipl } from "../controllers/member/ripl.controller.js";
+import { getMemberRiplState, hashRiplContent } from "../services/ripl.service.js";
+import { RiplMaster } from "../models/riplMaster.model.js";
+import { MemberRiplAcceptance } from "../models/memberRiplAcceptance.model.js";
 
 const { donasi: donasiDir } = ensureUploadsSubdirs();
 
@@ -46,6 +50,7 @@ const donationUpload = multer({
   limits: { fileSize: 5 * 1024 * 1024 },
 });
 
+router.get("/ripl/active", getPublicActiveRipl);
 router.get("/invoices/:invoiceNumber", getPublicInvoiceByNumber);
 router.get("/member-invoices/:uuid", getPublicMemberInvoicesByUuid);
 
@@ -530,6 +535,13 @@ const getStudentDashboardSavings = asyncHandler(async (req, res) => {
 const registerKoperasi = asyncHandler(async (req, res) => {
   try {
     const payload = pickRegistrationPayload(req.body);
+    const activeRipl = await RiplMaster.findOne({ status: "active" }).lean();
+    if (!activeRipl) {
+      return res.status(503).json({ success: false, code: "RIPL_NOT_CONFIGURED", message: "Pendaftaran belum dapat diproses karena RIPL aktif belum dikonfigurasi." });
+    }
+    if (payload.riplVersion !== activeRipl.versionKey || hashRiplContent(payload.riplText) !== activeRipl.contentHash) {
+      return res.status(409).json({ success: false, code: "RIPL_VERSION_MISMATCH", message: "RIPL terbaru berubah. Muat ulang formulir, baca versi aktif, lalu setujui kembali." });
+    }
     const {
       uuid,
       name,
@@ -545,9 +557,6 @@ const registerKoperasi = asyncHandler(async (req, res) => {
       accountHolderName,
       productId,
       faceMatchScore,
-      riplText,
-      riplVersion,
-      riplAgreedAt,
     } = payload;
 
     const validation = validateRegistrationPayload(payload);
@@ -624,9 +633,9 @@ const registerKoperasi = asyncHandler(async (req, res) => {
       livenessLeftImage: persistedDocuments.livenessLeftImage || "",
       livenessRightImage: persistedDocuments.livenessRightImage || "",
       faceMatchScore: faceMatchScore || null,
-      riplText: riplText || "",
-      riplVersion: riplVersion || "",
-      riplAgreedAt: riplAgreedAt ? new Date(riplAgreedAt) : null,
+      riplText: activeRipl.content,
+      riplVersion: activeRipl.versionKey,
+      riplAgreedAt: new Date(),
       productId: productId || null,
       user: user._id,
       isVerified: false,
@@ -641,6 +650,19 @@ const registerKoperasi = asyncHandler(async (req, res) => {
       identityVerifyVerifiedAt: hasCompleteIdentityDocuments(payload) ? new Date() : null,
     });
     await member.save();
+
+    await MemberRiplAcceptance.create({
+      memberUuid: member.uuid,
+      memberId: member._id,
+      versionKey: activeRipl.versionKey,
+      versionLabel: activeRipl.displayLabel,
+      title: activeRipl.title,
+      acceptedText: activeRipl.content,
+      contentHash: activeRipl.contentHash,
+      signatureImage: persistedDocuments.signatureImage || "",
+      source: "registration",
+      acceptedAt: member.riplAgreedAt,
+    });
 
     res.status(201).json({
       success: true,
@@ -857,6 +879,7 @@ const checkMemberStatus = asyncHandler(async (req, res) => {
           registeredAt: member.createdAt,
           registrationStatus,
           membershipStatus,
+          riplState: await getMemberRiplState(member.uuid, member),
           product: member.productId ? {
             title: member.productId.title,
             depositAmount: member.productId.depositAmount,
@@ -875,6 +898,7 @@ const checkMemberStatus = asyncHandler(async (req, res) => {
         isVerified: member.isVerified,
         registrationStatus,
         membershipStatus,
+        riplState: await getMemberRiplState(member.uuid, member),
       },
     });
   } catch (error) {

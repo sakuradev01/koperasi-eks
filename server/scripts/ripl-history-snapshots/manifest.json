@@ -1,0 +1,52 @@
+{
+  "snapshotDate": "2026-12-02",
+  "source": "Production Koperasi MongoDB, members collection; read-only RIPL/status projection",
+  "memberPIIIncluded": false,
+  "snapshots": [
+    {
+      "file": "ripl-unversioned-undated-7d222476bafc.txt",
+      "storedVersionLabel": "(kosong)",
+      "sha256": "7d222476bafcdf0b1b862e59b1ad21fe469f4a60e6067117a9f6e7becb20daaa",
+      "memberCount": 17,
+      "agreementFrom": null,
+      "agreementTo": null,
+      "byteLength": 2692
+    },
+    {
+      "file": "ripl-tabungan-2026-05-12-v2-2026-05-12-c15e2c217eb1.txt",
+      "storedVersionLabel": "tabungan-2026-05-12-v2",
+      "sha256": "c15e2c217eb19b881664d58814a9737fdef0ebb403c73f5c6b7b97c15b366511",
+      "memberCount": 13,
+      "agreementFrom": "2026-05-12",
+      "agreementTo": "2026-06-01",
+      "byteLength": 3405
+    },
+    {
+      "file": "ripl-tabungan-2026-05-12-v2-2026-05-13-aaadb7d63cad.txt",
+      "storedVersionLabel": "tabungan-2026-05-12-v2",
+      "sha256": "aaadb7d63cadeb42ab16d1714fd534e3adb2cf570beafc4ec88f6b31e35d95e8",
+      "memberCount": 1,
+      "agreementFrom": "2026-05-13",
+      "agreementTo": "2026-05-13",
+      "byteLength": 3385
+    },
+    {
+      "file": "ripl-tabungan-2026-05-12-v2-2026-06-03-6b82f08769fa.txt",
+      "storedVersionLabel": "tabungan-2026-05-12-v2",
+      "sha256": "6b82f08769fae749036ecce1900a38d4ad23ed87473f4cedf328caa95d43aa07",
+      "memberCount": 88,
+      "agreementFrom": "2026-06-03",
+      "agreementTo": "2026-09-08",
+      "byteLength": 3404
+    },
+    {
+      "file": "ripl-tabungan-2026-05-12-v2-2026-09-09-1d08635932c7.txt",
+      "storedVersionLabel": "tabungan-2026-05-12-v2",
+      "sha256": "1d08635932c739df65710873a08d5501aa8122f9b0e7d7965a5b233641fd0e9e",
+      "memberCount": 81,
+      "agreementFrom": "2026-09-09",
+      "agreementTo": "2026-12-01",
+      "byteLength": 3411
+    }
+  ]
+}

@@ -124,7 +124,9 @@ const Members = () => {
   const [filterInvoiceStatus, setFilterInvoiceStatus] = useState([]);
   const [filterWithdrawalStatus, setFilterWithdrawalStatus] = useState([]);
   const [filterMembershipStatus, setFilterMembershipStatus] = useState([]);
+  const [filterRiplStatus, setFilterRiplStatus] = useState("");
   const [filterProduct, setFilterProduct] = useState([]);
+  const [selectedMemberUuids, setSelectedMemberUuids] = useState([]);
   const [exporting, setExporting] = useState(false);
   const [verifyMember, setVerifyMember] = useState(null);
   const [verifyConfirmed, setVerifyConfirmed] = useState(false);
@@ -669,6 +671,48 @@ const Members = () => {
   const closeAttachmentPreview = () => {
     setAttachmentPreview(null);
   };
+
+  const handleRequestRipl = async (member) => {
+    try {
+      const { data } = await api.get("/api/admin/ripl-master/active");
+      const active = data?.data;
+      if (!active) throw new Error("Belum ada RIPL aktif.");
+      if (!window.confirm(`Minta ${member.name} menandatangani ${active.displayLabel} (${active.title})?`)) return;
+      const response = await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement`);
+      toast.success(response.data?.alreadyAccepted ? `${member.name} sudah menyetujui versi aktif.` : response.data?.alreadyPending ? `Permintaan untuk ${member.name} sudah menunggu.` : `Permintaan tanda tangan RIPL dibuat untuk ${member.name}.`);
+      await fetchMembers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || "Permintaan tanda tangan RIPL gagal.");
+    }
+  };
+
+  const handleCancelRiplRequest = async (member) => {
+    if (!window.confirm(`Batalkan permintaan tanda tangan RIPL untuk ${member.name}?`)) return;
+    try {
+      await api.post(`/api/admin/ripl-master/members/${encodeURIComponent(member.uuid)}/requirement/cancel`);
+      toast.success("Permintaan tanda tangan RIPL dibatalkan.");
+      await fetchMembers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Permintaan RIPL gagal dibatalkan.");
+    }
+  };
+
+  const handleBulkRequestRipl = async () => {
+    if (!selectedMemberUuids.length) return;
+    try {
+      const { data } = await api.get("/api/admin/ripl-master/active");
+      const active = data?.data;
+      if (!active) throw new Error("Belum ada RIPL aktif.");
+      if (!window.confirm(`Minta ${selectedMemberUuids.length} anggota terpilih menandatangani ${active.displayLabel} (${active.title})?`)) return;
+      const response = await api.post("/api/admin/ripl-master/members/requirements/bulk", { uuids: selectedMemberUuids });
+      const result = response.data?.data || {};
+      toast.success(`Permintaan: ${result.requested || 0}; sudah menunggu: ${result.alreadyPending || 0}; sudah menyetujui: ${result.alreadyAccepted || 0}; ditolak: ${result.rejected?.length || 0}.`);
+      setSelectedMemberUuids([]);
+      await fetchMembers();
+    } catch (error) {
+      toast.error(error.response?.data?.message || error.message || "Permintaan massal gagal.");
+    }
+  };
   // Search and filter logic with useMemo for performance
   const filteredMembers = useMemo(() => {
     let result = members;
@@ -705,6 +749,14 @@ const Members = () => {
       result = result.filter((member) => filterMembershipStatus.includes(getMembershipStatus(member)));
     }
 
+    if (filterRiplStatus) {
+      result = result.filter((member) => {
+        const status = member.riplState?.status || "snapshot_missing";
+        if (filterRiplStatus === "legacy") return ["legacy_unknown", "older_version"].includes(status);
+        return status === filterRiplStatus;
+      });
+    }
+
     if (filterProduct.length > 0) {
       result = result.filter((member) => {
         const productId = String(member.product?._id || member.productId || "");
@@ -723,7 +775,7 @@ const Members = () => {
     }
     
     return result;
-  }, [members, searchTerm, filterStatus, filterInvoiceStatus, filterWithdrawalStatus, filterVerification, filterMembershipStatus, filterProduct]);
+  }, [members, searchTerm, filterStatus, filterInvoiceStatus, filterWithdrawalStatus, filterVerification, filterMembershipStatus, filterRiplStatus, filterProduct]);
 
   // Pagination logic with useMemo for performance
   const paginationData = useMemo(() => {
@@ -736,6 +788,14 @@ const Members = () => {
   }, [filteredMembers, currentPage, itemsPerPage]);
 
   const { totalPages, currentMembers } = paginationData;
+
+  const toggleCurrentPageSelection = () => {
+    const pageUuids = currentMembers.map((member) => member.uuid);
+    const allSelected = pageUuids.length > 0 && pageUuids.every((uuid) => selectedMemberUuids.includes(uuid));
+    setSelectedMemberUuids((current) => allSelected
+      ? current.filter((uuid) => !pageUuids.includes(uuid))
+      : [...new Set([...current, ...pageUuids])]);
+  };
 
   const handlePageChange = (page) => {
     setCurrentPage(page);
@@ -890,6 +950,13 @@ const Members = () => {
             selectedValues={filterMembershipStatus}
             onChange={(values) => { setFilterMembershipStatus(values); setCurrentPage(1); }}
           />
+          <select value={filterRiplStatus} onChange={(event) => { setFilterRiplStatus(event.target.value); setCurrentPage(1); }} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700">
+            <option value="">Semua Status RIPL</option>
+            <option value="current">RIPL terbaru disetujui</option>
+            <option value="reacceptance_requested">Diminta tanda tangan ulang</option>
+            <option value="snapshot_missing">Snapshot RIPL belum ada</option>
+            <option value="legacy">RIPL lama / versi tidak diketahui</option>
+          </select>
           <MultiSelectFilter
             label="Produk"
             options={products.map((product) => ({ value: String(product._id), label: `🌸 ${product.title}` }))}
@@ -899,7 +966,7 @@ const Members = () => {
           
           {/* Search Results Info */}
           <div className="text-sm text-gray-600">
-            {searchTerm || filterStatus.length > 0 || filterInvoiceStatus.length > 0 || filterWithdrawalStatus.length > 0 || filterVerification.length > 0 || filterMembershipStatus.length > 0 || filterProduct.length > 0 ? (
+            {searchTerm || filterStatus.length > 0 || filterInvoiceStatus.length > 0 || filterWithdrawalStatus.length > 0 || filterVerification.length > 0 || filterMembershipStatus.length > 0 || filterRiplStatus || filterProduct.length > 0 ? (
               <span className="flex items-center flex-wrap gap-1">
                 <span className="font-medium text-pink-600">{filteredMembers.length}</span>
                 <span>dari {members.length} anggota</span>
@@ -947,10 +1014,15 @@ const Members = () => {
       </div>
 
       <div className="bg-white rounded-lg shadow-sm overflow-hidden border border-pink-100">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-pink-100 bg-white p-3">
+          <span className="text-sm text-gray-600">{selectedMemberUuids.length} anggota dipilih</span>
+          <button type="button" onClick={handleBulkRequestRipl} disabled={!selectedMemberUuids.length} className="rounded-lg bg-pink-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Minta TTD RIPL terbaru untuk pilihan</button>
+        </div>
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gradient-to-r from-pink-50 to-rose-50">
             <tr>
+              <th className="px-3 py-3"><input aria-label="Pilih anggota di halaman ini" type="checkbox" checked={currentMembers.length > 0 && currentMembers.every((member) => selectedMemberUuids.includes(member.uuid))} onChange={toggleCurrentPageSelection} /></th>
               <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                 UUID
               </th>
@@ -994,6 +1066,9 @@ const Members = () => {
                 Verifikasi
               </th>
               <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                Status RIPL
+              </th>
+              <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                 Aksi
               </th>
             </tr>
@@ -1001,7 +1076,7 @@ const Members = () => {
           <tbody className="bg-white divide-y divide-gray-200">
             {currentMembers.length === 0 ? (
               <tr>
-                <td colSpan="15" className="px-6 py-12 text-center">
+                <td colSpan="17" className="px-6 py-12 text-center">
                   <div className="flex flex-col items-center">
                     <div className="text-6xl mb-4">🔍</div>
                     <h3 className="text-lg font-medium text-gray-900 mb-2">
@@ -1030,6 +1105,7 @@ const Members = () => {
             ) : (
               currentMembers.map((member) => (
               <tr key={member._id} className="hover:bg-pink-50 transition-colors">
+                <td className="px-3 py-3"><input aria-label={`Pilih ${member.name}`} type="checkbox" checked={selectedMemberUuids.includes(member.uuid)} onChange={() => setSelectedMemberUuids((current) => current.includes(member.uuid) ? current.filter((uuid) => uuid !== member.uuid) : [...current, member.uuid])} /></td>
                 <td className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap text-xs sm:text-sm text-gray-900 font-mono">
                   {member.uuid}
                 </td>
@@ -1156,6 +1232,11 @@ const Members = () => {
                     )}
                   </div>
                 </td>
+                <td className="px-3 sm:px-6 py-3 sm:py-4 text-xs">
+                  <span className={`inline-flex rounded-full px-2 py-1 font-semibold ${member.riplState?.status === "current" ? "bg-emerald-100 text-emerald-800" : member.riplState?.status === "reacceptance_requested" ? "bg-amber-100 text-amber-800" : "bg-slate-100 text-slate-700"}`}>
+                    {member.riplState?.status === "current" ? "Terbaru disetujui" : member.riplState?.status === "reacceptance_requested" ? `Menunggu ${member.riplState.requiredVersionLabel || "TTD"}` : member.riplState?.status === "snapshot_missing" ? "Snapshot belum ada" : member.riplState?.status === "not_configured" ? "Belum diatur" : "Versi lama / belum diketahui"}
+                  </span>
+                </td>
                 <td className="px-3 sm:px-6 py-3 sm:py-4 whitespace-nowrap text-xs sm:text-sm font-medium">
                   <div className="flex flex-col sm:flex-row space-y-1 sm:space-y-0 sm:space-x-2">
                     <button
@@ -1170,6 +1251,13 @@ const Members = () => {
                     >
                       🗑️ Hapus
                     </button>
+                    {member.riplState?.status === "current" ? (
+                      <span className="text-emerald-700">Sudah menyetujui versi aktif</span>
+                    ) : member.riplState?.reacceptanceRequired ? (
+                      <button onClick={() => handleCancelRiplRequest(member)} className="text-amber-700 hover:text-amber-900 transition-colors">Batalkan permintaan TTD</button>
+                    ) : (
+                      <button onClick={() => handleRequestRipl(member)} className="text-indigo-700 hover:text-indigo-900 transition-colors">Minta TTD RIPL terbaru</button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -1482,17 +1570,17 @@ const Members = () => {
                 </div>
                 <div className="mb-4">
                   <label className="block text-sm font-medium text-gray-700 mb-1">
-                    📋 Teks RIPL (Snapshot saat daftar)
+                    📋 Teks RIPL (Snapshot persetujuan)
                   </label>
                   <textarea
                     value={formData.riplText}
-                    onChange={(e) => setFormData({ ...formData, riplText: e.target.value })}
-                    placeholder="Teks Ringkasan Informasi Produk dan Layanan yang berlaku saat pendaftaran..."
-                    className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 text-xs"
+                    readOnly
+                    placeholder="Belum ada snapshot RIPL. Minta anggota menyetujui versi aktif melalui Master Anggota."
+                    className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50 text-xs"
                     rows={4}
                   />
                   <small className="text-gray-500 mt-1 block">
-                    💡 Otomatis terisi dari teks RIPL saat student mendaftar via dashboard.
+                    Snapshot persetujuan bersifat historis dan hanya berubah ketika anggota menyetujui RIPL melalui alur resmi.
                   </small>
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
@@ -1501,9 +1589,9 @@ const Members = () => {
                     <input
                       type="text"
                       value={formData.riplVersion}
-                      onChange={(e) => setFormData({ ...formData, riplVersion: e.target.value })}
-                      placeholder="Contoh: tabungan-2026-05-12"
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      readOnly
+                      placeholder="Belum ada versi RIPL"
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50"
                     />
                   </div>
                   <div>
@@ -1511,8 +1599,8 @@ const Members = () => {
                     <input
                       type="datetime-local"
                       value={formData.riplAgreedAt ? String(formData.riplAgreedAt).slice(0, 16) : ""}
-                      onChange={(e) => setFormData({ ...formData, riplAgreedAt: e.target.value })}
-                      className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      readOnly
+                      className="w-full px-3 py-2 border border-gray-300 rounded-md bg-gray-50"
                     />
                   </div>
                 </div>

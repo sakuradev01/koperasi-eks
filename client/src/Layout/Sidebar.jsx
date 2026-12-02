@@ -131,6 +131,7 @@ const menuItems = [
     permissionKey: "masterData",
     children: [
       { title: "Anggota", path: "/master/anggota", permissionKey: "anggota" },
+      { title: "RIPL Master", path: "/master/ripl", permissionKey: "riplMaster" },
       {
         title: "Produk Simpanan",
         path: "/master/produk",
