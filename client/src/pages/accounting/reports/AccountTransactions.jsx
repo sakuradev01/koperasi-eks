@@ -267,6 +267,9 @@ export default function AccountTransactions() {
       ) : (
         payload.reportData.map((account) => {
           const balanceChange = Number(account.ending_balance || 0) - Number(account.starting_balance || 0);
+          const creditNormal = account.normal_balance === "credit";
+          const debitMovementClass = creditNormal ? "at-negative" : "at-positive";
+          const creditMovementClass = creditNormal ? "at-positive" : "at-negative";
           return (
             <div className="at-account-block" key={account.account_id}>
               <div className="at-account-header">
@@ -330,10 +333,10 @@ export default function AccountTransactions() {
                             {txn.description || `Transaction #${txn.transaction_id}`}
                           </a>
                         </td>
-                        <td className={`num ${Number(txn.debit || 0) > 0 ? "at-positive" : ""}`}>
+                        <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
                           {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
                         </td>
-                        <td className={`num ${Number(txn.credit || 0) > 0 ? "at-negative" : ""}`}>
+                        <td className={`num ${Number(txn.credit || 0) > 0 ? creditMovementClass : ""}`}>
                           {Number(txn.credit || 0) > 0 ? formatMoney(txn.credit) : ""}
                         </td>
                         <td className={`num ${Number(txn.balance || 0) >= 0 ? "at-positive" : "at-negative"}`}>
