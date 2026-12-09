@@ -6,6 +6,7 @@ import { ExpensePaymentProof } from "../../models/expensePaymentProof.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
 import { Member } from "../../models/member.model.js";
 import { AccountingTransaction } from "../../models/accountingTransaction.model.js";
+import { JournalEntry } from "../../models/journalEntry.model.js";
 import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import {
   createTransactionFromExpense,
@@ -121,6 +122,9 @@ async function buildExpenseDetail(expenseDoc) {
       accountCode: account?.accountCode || "",
     };
   });
+  const linkedJournalEntry = savingsWithdrawal?.journalEntryId
+    ? await JournalEntry.findById(savingsWithdrawal.journalEntryId).select("_id transactionDate description").lean()
+    : null;
 
   return {
     ...expense,
@@ -131,6 +135,7 @@ async function buildExpenseDetail(expenseDoc) {
     member,
     paymentAccount,
     savingsWithdrawal,
+    linkedJournalEntry,
   };
 }
 

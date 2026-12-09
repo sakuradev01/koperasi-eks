@@ -257,13 +257,28 @@ export default function ExpenseDetail() {
                   </a>
                 </div>
               ) : null}
+              {payload.linkedJournalEntry?._id ? (
+                <div className="exp-grid-12">
+                  <span className="exp-label">Journal Entry</span>
+                  <Link
+                    className="exp-link"
+                    to={`/akuntansi/transaksi?highlight=${encodeURIComponent(`journal:${payload.linkedJournalEntry._id}`)}`}
+                  >
+                    Lihat jurnal penutupan di Transaksi · {toDateInput(payload.linkedJournalEntry.transactionDate)}
+                  </Link>
+                </div>
+              ) : null}
             </div>
           </div>
 
           <div className="exp-card">
             <div className="exp-detail-section-title">Expense Lines</div>
             {(payload.lines || []).length === 0 ? (
-              <div className="exp-empty">No line items.</div>
+              <div className="exp-empty">
+                {payload.linkedJournalEntry
+                  ? "Rincian pembukuan penutupan ini tercatat di Jurnal Umum dan dapat dilihat pada menu Transaksi."
+                  : "No line items."}
+              </div>
             ) : (
               <table className="exp-detail-table">
                 <thead>

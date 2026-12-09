@@ -8,6 +8,8 @@ import { SavingsWithdrawal } from "../../../models/savingsWithdrawal.model.js";
 import { SavingsWithdrawalSetting } from "../../../models/savingsWithdrawalSetting.model.js";
 import { CheckoutIntent } from "../../../models/checkoutIntent.model.js";
 import { CoaAccount } from "../../../models/coaAccount.model.js";
+import { CoaSubmenu } from "../../../models/coaSubmenu.model.js";
+import { CoaMaster } from "../../../models/coaMaster.model.js";
 
 export function createMongooseWithdrawalRepository({ session = null } = {}) {
   const withSession = (query) => (session ? query.session(session) : query);
@@ -181,6 +183,18 @@ export function createMongooseWithdrawalRepository({ session = null } = {}) {
       const existing = await CoaAccount.countDocuments({ _id: { $in: ids }, isActive: { $ne: false } });
       if (existing !== ids.length) {
         const error = new Error("Bank account atau category sudah tidak tersedia.");
+        error.statusCode = 422;
+        throw error;
+      }
+      return true;
+    },
+    assertSourceCashBankAccount: async (accountId) => {
+      const account = await CoaAccount.findById(accountId).select("submenuId isActive").lean();
+      const submenu = account?.isActive ? await CoaSubmenu.findById(account.submenuId).select("submenuName masterId isActive").lean() : null;
+      const master = submenu?.isActive ? await CoaMaster.findById(submenu.masterId).select("masterName isActive").lean() : null;
+      const allowedSubmenus = ["Cash and Bank", "Cash on Hand", "Bank Accounts", "Money in Transit"];
+      if (!account || !submenu || !master || !master.isActive || master.masterName !== "Assets" || !allowedSubmenus.includes(submenu.submenuName)) {
+        const error = new Error("Pilih akun kas/bank aktif sebagai sumber pembayaran.");
         error.statusCode = 422;
         throw error;
       }

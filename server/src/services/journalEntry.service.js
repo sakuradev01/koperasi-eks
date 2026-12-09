@@ -202,6 +202,26 @@ export async function createJournalEntry(input) {
   return entry;
 }
 
+export async function createSavingsWithdrawalJournalEntry({ withdrawalId, input }) {
+  const linkedWithdrawalId = String(withdrawalId || "");
+  if (!mongoose.Types.ObjectId.isValid(linkedWithdrawalId)) {
+    throw new JournalEntryError("Referensi penutupan tabungan tidak valid.");
+  }
+  if (await JournalEntry.exists({ savingsWithdrawalId: linkedWithdrawalId })) {
+    throw new JournalEntryError("Jurnal penutupan tabungan sudah pernah dibuat.", 409);
+  }
+
+  const data = await prepareEntry(input);
+  const entry = await JournalEntry.create({ ...data, savingsWithdrawalId: linkedWithdrawalId });
+  try {
+    await synchronizeInProgressReconciliations(entry);
+    return entry;
+  } catch (error) {
+    await deleteSavingsWithdrawalJournalEntry(linkedWithdrawalId).catch(() => {});
+    throw error;
+  }
+}
+
 export async function getJournalEntry(id) {
   if (!mongoose.Types.ObjectId.isValid(String(id || ""))) return null;
   return JournalEntry.findById(id).populate("lines.accountId", "accountName accountCode currency submenuId").lean();
@@ -210,6 +230,9 @@ export async function getJournalEntry(id) {
 export async function updateJournalEntry(id, input) {
   const entry = await JournalEntry.findById(id);
   if (!entry) return null;
+  if (entry.savingsWithdrawalId) {
+    throw new JournalEntryError("Jurnal penutupan tabungan terhubung ke bukti pembayaran dan hanya dapat dilihat dari Transaksi.", 409);
+  }
   const previousLines = entry.lines.map((line) => line.toObject());
   const previousTransactionDate = new Date(entry.transactionDate);
   const data = await prepareEntry(input, entry.lines);
@@ -225,10 +248,7 @@ export async function updateJournalEntry(id, input) {
   return entry;
 }
 
-export async function deleteJournalEntry(id) {
-  const entry = await JournalEntry.findById(id);
-  if (!entry) return null;
-  await assertCompletedReconciliationLocks(entry);
+async function deleteJournalEntryDocument(entry) {
   const activeItems = await BankReconciliationItem.find({ journalEntryId: entry._id });
   const reconciliationIds = [...new Set(activeItems.map((item) => idOf(item.reconciliationId)))];
   await BankReconciliationItem.deleteMany({ journalEntryId: entry._id });
@@ -237,4 +257,21 @@ export async function deleteJournalEntry(id) {
   }
   await JournalEntry.deleteOne({ _id: entry._id });
   return entry;
+}
+
+export async function deleteJournalEntry(id) {
+  const entry = await JournalEntry.findById(id);
+  if (!entry) return null;
+  if (entry.savingsWithdrawalId) {
+    throw new JournalEntryError("Jurnal penutupan tabungan terhubung ke bukti pembayaran dan tidak dapat dihapus dari Transaksi.", 409);
+  }
+  await assertCompletedReconciliationLocks(entry);
+  return deleteJournalEntryDocument(entry);
+}
+
+export async function deleteSavingsWithdrawalJournalEntry(withdrawalId) {
+  const entry = await JournalEntry.findOne({ savingsWithdrawalId: withdrawalId });
+  if (!entry) return null;
+  await assertCompletedReconciliationLocks(entry);
+  return deleteJournalEntryDocument(entry);
 }

@@ -7,22 +7,64 @@ const normalizeMoney = (value) => {
 };
 const normalizeText = (value) => String(value ?? "").trim();
 
-function normalizeLines(lines, expectedAmount) {
-  if (!Array.isArray(lines) || lines.length === 0) {
-    throw new SavingsWithdrawalError("Minimal satu kategori pembukuan wajib dipilih.", 422, "EXPENSE_CATEGORY_REQUIRED");
+function moneyToCents(value, label) {
+  const amount = Number(value ?? 0);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new SavingsWithdrawalError(`${label} harus berupa angka nol atau lebih.`, 422, "INVALID_JOURNAL_AMOUNT");
   }
-  const normalized = lines
-    .map((line) => ({
-      categoryId: normalizeText(line.categoryId ?? line.category_id),
+  return Math.round((amount + Number.EPSILON) * 100);
+}
+
+function normalizeJournalLines(lines, { grossAmount, penaltyAmount, bankAccountId }) {
+  if (!Array.isArray(lines) || lines.length < 2) {
+    throw new SavingsWithdrawalError("Jurnal penutupan harus memiliki minimal dua baris.", 422, "JOURNAL_LINES_REQUIRED");
+  }
+
+  let debitTotal = 0;
+  let creditTotal = 0;
+  const normalized = lines.map((line, index) => {
+    const accountId = normalizeText(line.accountId);
+    if (!accountId) {
+      throw new SavingsWithdrawalError(`Pilih akun pada baris jurnal ${index + 1}.`, 422, "JOURNAL_ACCOUNT_REQUIRED");
+    }
+    const debitCents = moneyToCents(line.debit, `Debit baris ${index + 1}`);
+    const creditCents = moneyToCents(line.credit, `Kredit baris ${index + 1}`);
+    if ((debitCents > 0) === (creditCents > 0)) {
+      throw new SavingsWithdrawalError(`Isi tepat satu sisi debit atau kredit pada baris ${index + 1}.`, 422, "JOURNAL_LINE_SIDE_REQUIRED");
+    }
+    debitTotal += debitCents;
+    creditTotal += creditCents;
+    return {
+      accountId,
       description: normalizeText(line.description),
-      amount: normalizeMoney(line.amount),
-    }))
-    .filter((line) => line.categoryId && line.amount > 0);
-  const total = normalized.reduce((sum, line) => sum + line.amount, 0);
-  if (!normalized.length || Math.abs(total - expectedAmount) > 0.01) {
-    throw new SavingsWithdrawalError("Total kategori harus sama dengan jumlah transfer.", 422, "EXPENSE_CATEGORY_TOTAL_MISMATCH");
+      debit: debitCents / 100,
+      credit: creditCents / 100,
+      debitCents,
+      creditCents,
+    };
+  });
+
+  const expectedGross = moneyToCents(grossAmount, "Saldo bruto");
+  const expectedPenalty = moneyToCents(penaltyAmount, "Penalti");
+  const expectedBankCredit = expectedGross - expectedPenalty;
+  const bankLines = normalized.filter((line) => line.accountId === bankAccountId);
+  const nonBankCredit = normalized
+    .filter((line) => line.accountId !== bankAccountId)
+    .reduce((sum, line) => sum + line.creditCents, 0);
+  if (debitTotal !== creditTotal) {
+    throw new SavingsWithdrawalError("Total debit dan kredit jurnal harus seimbang.", 422, "JOURNAL_NOT_BALANCED");
   }
-  return normalized;
+  if (debitTotal !== expectedGross) {
+    throw new SavingsWithdrawalError("Total jurnal harus sama dengan saldo tabungan bruto.", 422, "JOURNAL_GROSS_MISMATCH");
+  }
+  if (bankLines.length !== 1 || bankLines[0].debitCents !== 0 || bankLines[0].creditCents !== expectedBankCredit) {
+    throw new SavingsWithdrawalError("Akun sumber wajib dikredit sebesar jumlah transfer bersih ditambah biaya bank.", 422, "JOURNAL_BANK_CREDIT_MISMATCH");
+  }
+  if (nonBankCredit !== expectedPenalty) {
+    throw new SavingsWithdrawalError("Total kredit selain akun bank harus sama dengan penalti yang dipotong.", 422, "JOURNAL_PENALTY_CREDIT_MISMATCH");
+  }
+
+  return normalized.map(({ debitCents, creditCents, ...line }) => line);
 }
 
 export function createRecordLegacySavingsWithdrawal({
@@ -70,13 +112,19 @@ export function createRecordLegacySavingsWithdrawal({
         throw new SavingsWithdrawalError("Nominal saldo/biaya pencairan tidak valid.", 422, "INVALID_LEGACY_PAYOUT");
       }
       const netAmount = resolvedGross - penaltyAmount - bankFeeAmount;
-      const lines = normalizeLines(input.lines, netAmount);
-      await expenseRepository.assertAccountsExist(accountId, lines.map((line) => line.categoryId));
+      const lines = normalizeJournalLines(input.journalLines, {
+        grossAmount: resolvedGross,
+        penaltyAmount,
+        bankAccountId: accountId,
+      });
+      await expenseRepository.assertSourceCashBankAccount(accountId);
+      await expenseRepository.assertAccountsExist(accountId, lines.map((line) => line.accountId));
 
       const now = clock();
       const requestNumber = `TTP-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}-${random().toString(36).slice(2, 8).toUpperCase().padEnd(6, "0")}`;
       let request;
       let expense;
+      let journalEntry;
       try {
         request = await withdrawalRepository.create({
           requestNumber,
@@ -156,20 +204,37 @@ export function createRecordLegacySavingsWithdrawal({
           createdAt: now,
         });
         await withdrawalRepository.save(request);
-        await expenseRepository.createLines(expense._id, lines);
         await expenseRepository.createPaymentProof(expense._id, proofFile.filename, paidBy);
 
-        const transactionResult = await accountingGateway.createTransactionFromExpense(expense, {
-          transferDate,
-          transactional: true,
+        journalEntry = await accountingGateway.createSavingsWithdrawalJournalEntry({
+          withdrawalId: request._id,
+          input: {
+            transactionDate: transferDate,
+            description: `Pencairan Tabungan Lama — ${member.name}`,
+            notes: [
+              `Nomor pengajuan: ${requestNumber}`,
+              `Anggota: ${member.name} (${member.uuid})`,
+              `Saldo bruto: Rp ${resolvedGross}`,
+              `Penalti: Rp ${penaltyAmount}`,
+              `Biaya antarbank: Rp ${bankFeeAmount}`,
+              `Diterima anggota: Rp ${netAmount}`,
+              `Rekening tujuan: ${request.bankNameSnapshot} · ${request.accountNumberSnapshot} · a.n. ${request.accountHolderSnapshot}`,
+              `Nama pengirim: ${paidBy}`,
+              `Bukti transfer tersimpan pada Expense ${expense._id}`,
+              `Alasan: ${reason}`,
+            ].join("\n"),
+            lines,
+          },
         });
-        if (!transactionResult?.success) {
-          throw new SavingsWithdrawalError(transactionResult?.message || "Transaksi pembukuan gagal dibuat.", 422, "LEGACY_TRANSACTION_FAILED");
+        if (!journalEntry?._id) {
+          throw new SavingsWithdrawalError("Jurnal pembukuan gagal dibuat.", 422, "LEGACY_JOURNAL_FAILED");
         }
+        request.journalEntryId = journalEntry._id;
+        await withdrawalRepository.save(request);
         await memberRepository.markWithdrawalPaid({ memberId: member._id, userId: actor.id, now });
-        return { request, expense, transaction: transactionResult.data };
+        return { request, expense, journalEntry };
       } catch (error) {
-        if (expense?._id) await accountingGateway.deleteLinkedTransaction(expense._id);
+        if (request?._id) await accountingGateway.deleteSavingsWithdrawalJournalEntry(request._id);
         if (expense?._id) await expenseRepository.deleteById(expense._id);
         if (request?._id) await withdrawalRepository.deleteById(request._id);
         await expenseRepository.deleteLines(expense?._id);

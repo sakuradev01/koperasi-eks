@@ -31,6 +31,11 @@ const savingsWithdrawalSchema = new mongoose.Schema(
       ref: "Expense",
       default: undefined,
     },
+    journalEntryId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "JournalEntry",
+      default: undefined,
+    },
     openMemberId: { type: mongoose.Schema.Types.ObjectId, default: undefined },
     paidMemberId: { type: mongoose.Schema.Types.ObjectId, default: undefined },
     source: { type: String, enum: ["student", "admin_legacy"], required: true },
@@ -80,6 +85,10 @@ savingsWithdrawalSchema.index({ status: 1, createdAt: -1 });
 savingsWithdrawalSchema.index(
   { expenseId: 1 },
   { unique: true, partialFilterExpression: { expenseId: { $type: "objectId" } } },
+);
+savingsWithdrawalSchema.index(
+  { journalEntryId: 1 },
+  { unique: true, partialFilterExpression: { journalEntryId: { $type: "objectId" } } },
 );
 savingsWithdrawalSchema.index(
   { openMemberId: 1 },

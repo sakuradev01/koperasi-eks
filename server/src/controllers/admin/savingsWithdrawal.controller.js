@@ -1,5 +1,8 @@
 import { createMongooseWithdrawalRepository } from "../../modules/savings-withdrawal/infrastructure/mongooseWithdrawalRepository.js";
-import { createTransactionFromExpense, deleteLinkedTransactionForExpense } from "../../services/expenseAccounting.service.js";
+import {
+  createSavingsWithdrawalJournalEntry,
+  deleteSavingsWithdrawalJournalEntry,
+} from "../../services/journalEntry.service.js";
 import { resolveUploadedFilePath } from "../../utils/uploadsDir.js";
 import {
   createRecordLegacySavingsWithdrawal,
@@ -19,16 +22,16 @@ const legacyWithdrawal = createRecordLegacySavingsWithdrawal({
   withdrawalRepository: repository,
   expenseRepository: {
     assertAccountsExist: (accountId, categoryIds) => repository.assertAccountsExist(accountId, categoryIds),
+    assertSourceCashBankAccount: (accountId) => repository.assertSourceCashBankAccount(accountId),
     create: (data) => repository.createExpense(data),
-    createLines: (expenseId, lines) => repository.createLines(expenseId, lines),
     createPaymentProof: (expenseId, fileName, paidBy) => repository.createPaymentProof(expenseId, fileName, paidBy),
     deleteById: (expenseId) => repository.deleteExpenseById(expenseId),
     deleteLines: (expenseId) => repository.deleteLines(expenseId),
     deletePaymentProofs: (expenseId) => repository.deletePaymentProofs(expenseId),
   },
   accountingGateway: {
-    createTransactionFromExpense,
-    deleteLinkedTransaction: deleteLinkedTransactionForExpense,
+    createSavingsWithdrawalJournalEntry,
+    deleteSavingsWithdrawalJournalEntry,
   },
   proofStorage: {
     discard: async (file) => {
@@ -117,12 +120,12 @@ export async function setSavingsWithdrawalBankFee(req, res) {
 
 export async function recordLegacySavingsWithdrawal(req, res) {
   const uploadedProof = req.file;
-  let lines = req.body?.lines;
-  if (typeof lines === "string") {
+  let journalLines = req.body?.journalLines;
+  if (typeof journalLines === "string") {
     try {
-      lines = JSON.parse(lines);
+      journalLines = JSON.parse(journalLines);
     } catch {
-      lines = [];
+      journalLines = [];
     }
   }
   try {
@@ -130,17 +133,17 @@ export async function recordLegacySavingsWithdrawal(req, res) {
     if (!member) return res.status(404).json({ success: false, message: "Anggota tidak ditemukan." });
     const result = await legacyWithdrawal.execute({
       memberId: member._id,
-      input: { ...req.body, lines },
+      input: { ...req.body, journalLines },
       proofFile: uploadedProof,
       actor: { id: req.user?.userId, name: req.user?.name },
     });
     return res.status(201).json({
       success: true,
-      message: "Penutupan tabungan lama berhasil dibukukan ke Expense dan transaksi.",
+      message: "Penutupan tabungan lama berhasil dibukukan ke Expense dan Jurnal Umum.",
       data: {
         request: result.request,
         expenseId: result.expense._id,
-        transactionId: result.transaction?._id,
+        journalEntryId: result.journalEntry._id,
       },
     });
   } catch (error) {

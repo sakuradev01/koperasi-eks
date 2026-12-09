@@ -1,8 +1,10 @@
 /* eslint-disable react/prop-types */
 import { useCallback, useEffect, useState } from "react";
-import { getAccountsByType, getAssetsAccounts } from "../api/accountingApi.jsx";
+import { getAllCategories, getAssetsAccounts } from "../api/accountingApi.jsx";
 import api from "../api/index.jsx";
-import LegacyWithdrawalAccountingSection from "./LegacyWithdrawalAccountingSection.jsx";
+import LegacyWithdrawalJournalEntrySection from "./LegacyWithdrawalJournalEntrySection.jsx";
+
+const CASH_BANK_SUBMENUS = new Set(["Cash and Bank", "Cash on Hand", "Bank Accounts", "Money in Transit"]);
 
 const getApprovedBalance = (savings = []) => savings.reduce((balance, saving) => {
   if (!["Approved", "Partial"].includes(String(saving.status || ""))) return balance;
@@ -25,30 +27,30 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
   const [destinationHolder, setDestinationHolder] = useState(member.accountHolderName || member.name || "");
   const [reason, setReason] = useState("Pencatatan penutupan tabungan lama oleh Finance.");
   const [proofFile, setProofFile] = useState(null);
-  const [accountingLines, setAccountingLines] = useState([]);
-  const [accountingBalanced, setAccountingBalanced] = useState(false);
-  const [expenseGroups, setExpenseGroups] = useState([]);
+  const [journalBalanced, setJournalBalanced] = useState(false);
+  const [journalLines, setJournalLines] = useState([]);
+  const [accounts, setAccounts] = useState([]);
   const [assetGroups, setAssetGroups] = useState([]);
   const [loadingRefs, setLoadingRefs] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
   const netAmount = Math.max(0, Number(grossAmount || 0) - Number(penaltyAmount || 0) - Number(bankFeeAmount || 0));
-  const handleAccountingChange = useCallback((nextLines, isBalanced) => {
-    setAccountingLines(nextLines);
-    setAccountingBalanced(isBalanced);
+  const handleJournalChange = useCallback((nextLines, isBalanced) => {
+    setJournalLines(nextLines);
+    setJournalBalanced(isBalanced);
   }, []);
 
   useEffect(() => {
     let active = true;
-    Promise.all([getAccountsByType("Expenses"), getAssetsAccounts()])
-      .then(([expenses, assets]) => {
+    Promise.all([getAllCategories(), getAssetsAccounts()])
+      .then(([categoryResponse, assets]) => {
         if (!active) return;
-        if (expenses?.success) {
-          setExpenseGroups(Object.entries(expenses.accountsBySubtype || {}).map(([label, payload]) => ({ label, accounts: payload?.accounts || [] })));
-        }
+        if (categoryResponse?.success) setAccounts((categoryResponse.data || []).filter((item) => item.type === "account"));
         if (assets?.success) {
-          setAssetGroups(Object.entries(assets.data || {}).map(([label, accounts]) => ({ label, accounts: accounts || [] })));
+          setAssetGroups(Object.entries(assets.data || {})
+            .filter(([label]) => CASH_BANK_SUBMENUS.has(label))
+            .map(([label, options]) => ({ label, accounts: options || [] })));
         }
       })
       .catch((loadError) => { if (active) setError(loadError.response?.data?.message || "Gagal memuat akun dan kategori COA."); })
@@ -63,11 +65,12 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
       setError("Akun sumber, nama pengirim, tanggal, dan bukti transfer wajib dilengkapi.");
       return;
     }
-    if (!accountingBalanced) {
-      setError("Total pembukuan harus sama dengan jumlah bersih yang ditransfer.");
+    if (!journalBalanced) {
+      setError("Lengkapi Jurnal Umum. Total debit/kredit harus sama dengan bruto dan akun sumber wajib dikredit.");
       return;
     }
-    if (!window.confirm(`Catat penutupan tabungan lama ${member.name} sebesar Rp ${Math.round(netAmount).toLocaleString("id-ID")} sebagai sudah dibayar dan buat transaksi akuntansi?`)) return;
+    const bankCreditAmount = Math.round(netAmount + Number(bankFeeAmount || 0));
+    if (!window.confirm(`Catat penutupan tabungan lama ${member.name}? Transfer bersih Rp ${Math.round(netAmount).toLocaleString("id-ID")}; akun bank dikredit Rp ${bankCreditAmount.toLocaleString("id-ID")}; jurnal tampil di Transaksi.`)) return;
 
     const form = new FormData();
     form.append("grossAmount", String(Math.round(Number(grossAmount || 0))));
@@ -80,7 +83,7 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
     form.append("destinationAccountNumber", destinationNumber);
     form.append("destinationAccountHolder", destinationHolder);
     form.append("reason", reason.trim());
-    form.append("lines", JSON.stringify(accountingLines));
+    form.append("journalLines", JSON.stringify(journalLines));
     form.append("proofFile", proofFile);
 
     setSubmitting(true);
@@ -103,7 +106,7 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
           <div>
             <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Pencatatan data historis</p>
             <h2 id="legacy-withdrawal-title" className="mt-1 text-lg font-bold text-slate-900">Tutup Tabungan Lama — {member.name}</h2>
-            <p className="mt-1 text-xs text-slate-600">Isi data transfer dan kategori pembukuan. Sistem mencatat Expense paid serta satu transaksi akuntansi.</p>
+            <p className="mt-1 text-xs text-slate-600">Isi data transfer dan Jurnal Umum. Jurnal akan tampil di Transaksi dan saldo akun bank dihitung dari sisi Kredit.</p>
           </div>
           <button type="button" onClick={onClose} disabled={submitting} className="rounded-lg p-2 text-slate-500 hover:bg-slate-200" aria-label="Tutup">✕</button>
         </header>
@@ -129,7 +132,7 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
             <p className="mb-3 text-xs text-slate-500">Isi berdasarkan bukti transfer yang akan diunggah.</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">Tanggal transfer *<input type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required /></label>
-              <label className="text-sm font-medium text-slate-700">Akun bank sumber *<select value={accountId} onChange={(event) => setAccountId(event.target.value)} disabled={loadingRefs} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required><option value="">Pilih akun yang dipakai transfer</option>{assetGroups.map((group) => <optgroup key={group.label} label={group.label}>{group.accounts.map((account) => <option key={account._id} value={account._id}>{account.accountCode ? `${account.accountCode} — ` : ""}{account.accountName}</option>)}</optgroup>)}</select></label>
+              <label className="text-sm font-medium text-slate-700">Akun kas/bank sumber *<select value={accountId} onChange={(event) => setAccountId(event.target.value)} disabled={loadingRefs} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required><option value="">Pilih akun yang dipakai transfer</option>{assetGroups.map((group) => <optgroup key={group.label} label={group.label}>{group.accounts.map((account) => <option key={account._id} value={account._id}>{account.accountCode ? `${account.accountCode} — ` : ""}{account.accountName}</option>)}</optgroup>)}</select></label>
               <label className="text-sm font-medium text-slate-700">Nama pengirim sesuai bukti *<input value={paidBy} onChange={(event) => setPaidBy(event.target.value)} placeholder="Nama pada bukti transfer" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required /></label>
               <label className="text-sm font-medium text-slate-700">Bukti transfer *<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setProofFile(event.target.files?.[0] || null)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" required /></label>
             </div>
@@ -151,20 +154,24 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
             </div>
           </details>
 
-          <LegacyWithdrawalAccountingSection
-            expenseGroups={expenseGroups}
+          <LegacyWithdrawalJournalEntrySection
+            accounts={accounts}
             loadingRefs={loadingRefs}
+            sourceAccountId={accountId}
+            grossAmount={grossAmount}
+            penaltyAmount={penaltyAmount}
+            bankFeeAmount={bankFeeAmount}
             netAmount={netAmount}
-            onChange={handleAccountingChange}
+            onChange={handleJournalChange}
           />
 
           <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            Setelah disimpan, sistem langsung mencatat penutupan sebagai sudah dibayar, membuat Expense berstatus paid, dan satu transaksi akuntansi.
+            Setelah disimpan, sistem mencatat bukti pembayaran pada Expense pendukung dan membuat satu Jurnal Umum. Akun bank sumber harus di Kredit agar saldo bank berkurang; sistem tidak membuat transaksi bank kedua.
           </div>
 
           <footer className="mt-6 flex flex-col-reverse justify-end gap-2 border-t border-slate-100 pt-4 sm:flex-row">
             <button type="button" onClick={onClose} disabled={submitting} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Batal</button>
-            <button type="submit" disabled={loadingRefs || submitting || !accountingBalanced || netAmount <= 0} className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{loadingRefs ? "Memuat COA…" : submitting ? "Membukukan…" : "Konfirmasi & Catat Penutupan"}</button>
+            <button type="submit" disabled={loadingRefs || submitting || !journalBalanced || netAmount <= 0} className="rounded-lg bg-blue-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-50">{loadingRefs ? "Memuat COA…" : submitting ? "Membukukan…" : "Konfirmasi & Catat Penutupan"}</button>
           </footer>
         </form>
       </section>

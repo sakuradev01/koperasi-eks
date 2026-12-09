@@ -1704,8 +1704,8 @@ export default function Transactions() {
                                 {isJournalEntry ? (
                                   <>
                                     <button onClick={() => openJournalEntry(txn.journalEntryId)} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">View</button>
-                                    {canEditJournalEntry && <button onClick={() => { setOpenRowDropdown(null); navigate(`/accounting/journal-entry/${txn.journalEntryId}/edit`); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>}
-                                    {canDeleteJournalEntry && <>
+                                    {canEditJournalEntry && !txn.savingsWithdrawalId && <button onClick={() => { setOpenRowDropdown(null); navigate(`/accounting/journal-entry/${txn.journalEntryId}/edit`); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>}
+                                    {canDeleteJournalEntry && !txn.savingsWithdrawalId && <>
                                       <div className="border-t border-gray-100 my-1" />
                                       <button onClick={() => handleDeleteJournalEntry(txn.journalEntryId)}
                                         className="w-full text-left px-4 py-2 text-sm text-red-600 hover:bg-red-50">Delete</button>

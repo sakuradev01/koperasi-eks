@@ -726,6 +726,7 @@ export const getTransactions = async (req, res) => {
             _id: line ? `journal:${id}:${lineId}` : `journal:${id}`,
             journalEntryId: id,
             journalLineId: lineId || null,
+            savingsWithdrawalId: entry.savingsWithdrawalId ? String(entry.savingsWithdrawalId) : null,
             entryType: "journal_entry",
             transactionType: line ? (debit > 0 ? "Deposit" : "Withdrawal") : "Journal Entry",
             transactionDate: entry.transactionDate,
