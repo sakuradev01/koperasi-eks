@@ -81,7 +81,9 @@ function detectInvoiceId(description) {
 }
 
 function buildJournalEntryDisplayLines(entry) {
-  const lines = Array.isArray(entry?.lines) ? entry.lines : [];
+  const lines = Array.isArray(entry?.lines)
+    ? entry.lines
+    : (Array.isArray(entry?.journalLines) ? entry.journalLines : []);
   if (!entry?.savingsWithdrawalId) return lines;
 
   const debitLines = lines.filter((line) => Number(line.debit || 0) > 0 && Number(line.credit || 0) === 0);
@@ -1669,6 +1671,9 @@ export default function Transactions() {
                           <span className="text-gray-900 font-semibold">{txn.description || "-"}</span>
                         )}
                         {txn.senderName && <div className="text-[11px] text-gray-400 mt-0.5">{txn.senderName}</div>}
+                        {txn.journalLineDisplayLabel && (
+                          <div className="text-[11px] text-gray-500 mt-0.5">{txn.journalLineDisplayLabel}</div>
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-gray-500 text-xs">{txn.accountId?.accountName || "-"}</td>
                       <td className="px-3 py-3.5 text-gray-500 text-xs">
@@ -1684,9 +1689,8 @@ export default function Transactions() {
                       <td className={`px-3 py-3.5 text-right font-mono text-sm font-semibold whitespace-nowrap ${
                         isDeposit ? "text-emerald-600" : "text-gray-900"
                       }`}>
-                        {txn.displayAmountAsDash
-                          ? "—"
-                          : <>{isJournalEntry ? "" : (isDeposit ? "" : "-")}{(txn.accountId?.currency || "Rp")} {formatNumber(displayAmount)}</>}
+                        {isJournalEntry ? "" : (isDeposit ? "" : "-")}
+                        {(txn.accountId?.currency || "Rp")} {formatNumber(displayAmount)}
                       </td>
                       <td className={`px-3 py-3.5 text-right font-mono text-sm font-semibold whitespace-nowrap ${
                         Number(txn.runningBalance) < 0 ? "text-red-600" : "text-emerald-600"

@@ -298,6 +298,14 @@ async function resolveJournalAccountIds(clauses) {
 }
 
 function compareRowsBySort(a, b, sort) {
+  if (
+    a.displayPairedJournal
+    && b.displayPairedJournal
+    && String(a.journalEntryId) === String(b.journalEntryId)
+  ) {
+    return Number(a.journalDisplayOrder || 0) - Number(b.journalDisplayOrder || 0);
+  }
+
   for (const [field, direction] of Object.entries(sort || {})) {
     let left;
     let right;
@@ -318,7 +326,38 @@ function compareRowsBySort(a, b, sort) {
       : String(left ?? "").localeCompare(String(right ?? ""), undefined, { sensitivity: "base" });
     if (comparison) return comparison * direction;
   }
+  if (String(a.journalEntryId || "") === String(b.journalEntryId || "")) {
+    const displayOrder = Number(a.journalDisplayOrder) - Number(b.journalDisplayOrder);
+    if (Number.isFinite(displayOrder) && displayOrder !== 0) return displayOrder;
+  }
   return String(a._id).localeCompare(String(b._id));
+}
+
+function buildPairedWithdrawalJournalLines(lines = []) {
+  const debitLines = lines.filter((line) => Number(line.debit || 0) > 0 && Number(line.credit || 0) === 0);
+  const creditLines = lines.filter((line) => Number(line.credit || 0) > 0 && Number(line.debit || 0) === 0);
+  const debitTotalCents = debitLines.reduce((sum, line) => sum + Math.round(Number(line.debit || 0) * 100), 0);
+  const creditTotalCents = creditLines.reduce((sum, line) => sum + Math.round(Number(line.credit || 0) * 100), 0);
+
+  if (debitLines.length !== 1 || creditLines.length < 2 || debitTotalCents !== creditTotalCents) return lines;
+
+  const debitLine = debitLines[0];
+  return creditLines.flatMap((creditLine, pairIndex) => [
+    {
+      ...debitLine,
+      debit: Number(creditLine.credit || 0),
+      credit: 0,
+      _displaySide: "Debit",
+      _displayOrder: pairIndex * 2,
+      _displayPairIndex: pairIndex,
+    },
+    {
+      ...creditLine,
+      _displaySide: "Credit",
+      _displayOrder: pairIndex * 2 + 1,
+      _displayPairIndex: pairIndex,
+    },
+  ]);
 }
 
 function normalizeSplits(rawSplits) {
@@ -845,8 +884,8 @@ export const getTransactions = async (req, res) => {
       const maximumAmount = amountMax === null ? null : Number(amountMax);
 
       journalRows = journalEntries.flatMap((entry) => {
-        const isLinkedWithdrawalSummary = excludeLinkedWithdrawalJournals && Boolean(entry.savingsWithdrawalId);
-        if (isLinkedWithdrawalSummary && !searchText && !description) return [];
+        const isLinkedWithdrawalEntry = excludeLinkedWithdrawalJournals && Boolean(entry.savingsWithdrawalId);
+        if (isLinkedWithdrawalEntry && !searchText && !description) return [];
 
         const lines = (entry.lines || []).map((line) => ({
           ...line,
@@ -876,42 +915,13 @@ export const getTransactions = async (req, res) => {
         const matchingLines = displayAccountIds
           ? lines.filter((line) => displayAccountIds.has(String(line.accountId?._id || line.accountId)))
           : lines;
-        if (isLinkedWithdrawalSummary) {
-          if (displayAccountIds && matchingLines.length === 0) return [];
-          const summaryAmounts = matchingLines.map((line) => {
-            const masterName = line.accountId?.submenuId?.masterId?.masterName || "Assets";
-            return Math.abs(normalBalanceMovement(masterName, line.debit, line.credit));
-          });
-          const summaryAmountMatches = summaryAmounts.some((lineAmount) => (
-            (minimumAmount === null || !Number.isFinite(minimumAmount) || lineAmount >= minimumAmount)
-            && (maximumAmount === null || !Number.isFinite(maximumAmount) || lineAmount <= maximumAmount)
-          ));
-          if ((minimumAmount !== null || maximumAmount !== null) && !summaryAmountMatches) return [];
-
-          return [{
-            _id: `journal:${id}`,
-            journalEntryId: id,
-            journalLineId: null,
-            savingsWithdrawalId: String(entry.savingsWithdrawalId),
-            entryType: "journal_entry",
-            transactionType: "Journal Entry",
-            transactionDate: entry.transactionDate,
-            createdAt: entry.createdAt,
-            description: entry.description || "",
-            notes: entry.notes || "",
-            amount,
-            displayAmountAsDash: true,
-            isJournalSummary: true,
-            accountId: { accountName: "Multiple accounts", currency: lines[0]?.accountId?.currency || "Rp" },
-            categoryName: "Journal Entry",
-            journalLines: lines,
-            runningBalance: null,
-            reviewed: null,
-          }];
-        }
-
-        const visibleLines = matchingLines.length > 0 || displayAccountIds ? matchingLines : [null];
-        return visibleLines.flatMap((line) => {
+        if (isLinkedWithdrawalEntry && displayAccountIds && matchingLines.length === 0) return [];
+        if (isLinkedWithdrawalEntry && lines.length === 0) return [];
+        const displayLines = isLinkedWithdrawalEntry && !displayAccountIds
+          ? buildPairedWithdrawalJournalLines(lines)
+          : matchingLines;
+        const visibleLines = displayLines.length > 0 || displayAccountIds ? displayLines : [null];
+        return visibleLines.flatMap((line, displayIndex) => {
           const debit = Number(line?.debit) || 0;
           const credit = Number(line?.credit) || 0;
           const masterName = line?.accountId?.submenuId?.masterId?.masterName || "Assets";
@@ -920,8 +930,12 @@ export const getTransactions = async (req, res) => {
           if (minimumAmount !== null && Number.isFinite(minimumAmount) && lineAmount < minimumAmount) return [];
           if (maximumAmount !== null && Number.isFinite(maximumAmount) && lineAmount > maximumAmount) return [];
           const lineId = line ? String(line._id) : "";
+          const pairSuffix = line?._displayPairIndex === undefined ? "" : `:pair:${line._displayPairIndex}`;
+          const displaySide = line
+            ? (line._displaySide || (debit > 0 ? "Debit" : "Credit"))
+            : "";
           return [{
-            _id: line ? `journal:${id}:${lineId}` : `journal:${id}`,
+            _id: line ? `journal:${id}:${lineId}${pairSuffix}` : `journal:${id}`,
             journalEntryId: id,
             journalLineId: lineId || null,
             savingsWithdrawalId: entry.savingsWithdrawalId ? String(entry.savingsWithdrawalId) : null,
@@ -929,13 +943,21 @@ export const getTransactions = async (req, res) => {
             transactionType: line ? (signedAmount >= 0 ? "Deposit" : "Withdrawal") : "Journal Entry",
             transactionDate: entry.transactionDate,
             createdAt: entry.createdAt,
-            description: line ? [entry.description, line.description].filter(Boolean).join(" · ") : entry.description,
+            description: line
+              ? (isLinkedWithdrawalEntry ? (entry.description || "") : [entry.description, line.description].filter(Boolean).join(" · "))
+              : entry.description,
+            journalLineDisplayLabel: isLinkedWithdrawalEntry && line
+              ? [displaySide, line.description].filter(Boolean).join(" · ")
+              : "",
+            journalDisplayOrder: line?._displayOrder ?? displayIndex,
+            displayPairedJournal: isLinkedWithdrawalEntry,
             notes: entry.notes || "",
             amount: line ? lineAmount : amount,
             accountId: line?.accountId || { accountName: "Multiple accounts", currency: "Rp" },
             categoryName: "Journal Entry",
             journalLines: lines,
             runningBalance: null,
+            runningBalanceByAccount: [],
             reviewed: null,
           }];
         });
@@ -982,11 +1004,11 @@ export const getTransactions = async (req, res) => {
       ? combinedRows
       : combinedRows.slice((page - 1) * limit, page * limit);
 
-    const pageJournalRows = data.filter((row) => row.entryType === "journal_entry" && !row.isJournalSummary);
+    const pageJournalRows = data.filter((row) => row.entryType === "journal_entry" && !row.displayPairedJournal);
     const journalRunningBalanceMap = await calculateJournalEntryRunningBalances(pageJournalRows);
     if (pageJournalRows.length) {
       data = data.map((row) => {
-        if (row.entryType !== "journal_entry") return row;
+        if (row.entryType !== "journal_entry" || row.displayPairedJournal) return row;
         const visibleLines = (row.journalLines || []).filter((line) => (
           !row.journalLineId || String(line._id) === String(row.journalLineId)
         ));
