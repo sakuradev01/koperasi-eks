@@ -1684,8 +1684,9 @@ export default function Transactions() {
                       <td className={`px-3 py-3.5 text-right font-mono text-sm font-semibold whitespace-nowrap ${
                         isDeposit ? "text-emerald-600" : "text-gray-900"
                       }`}>
-                        {isJournalEntry ? "" : (isDeposit ? "" : "-")}
-                        {(txn.accountId?.currency || "Rp")} {formatNumber(displayAmount)}
+                        {txn.displayAmountAsDash
+                          ? "—"
+                          : <>{isJournalEntry ? "" : (isDeposit ? "" : "-")}{(txn.accountId?.currency || "Rp")} {formatNumber(displayAmount)}</>}
                       </td>
                       <td className={`px-3 py-3.5 text-right font-mono text-sm font-semibold whitespace-nowrap ${
                         Number(txn.runningBalance) < 0 ? "text-red-600" : "text-emerald-600"
