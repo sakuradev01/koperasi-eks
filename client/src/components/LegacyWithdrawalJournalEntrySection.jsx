@@ -1,5 +1,6 @@
 /* eslint-disable react/prop-types */
 import { useEffect, useMemo, useState } from "react";
+import SearchableDropdown from "./SearchableDropdown.jsx";
 
 function parseAmount(value) {
   const text = String(value ?? "").replace(/[^\d,.]/g, "");
@@ -60,6 +61,11 @@ export default function LegacyWithdrawalJournalEntrySection({
   const penalty = Number(penaltyAmount || 0);
   const fee = Number(bankFeeAmount || 0);
   const bankCreditAmount = Math.max(0, Number(netAmount || 0) + fee);
+  const accountOptions = useMemo(() => accounts.map((account) => ({
+    value: String(account.id),
+    label: [account.code, account.name].filter(Boolean).join(" · "),
+    sublabel: account.submenuName || account.masterName,
+  })), [accounts]);
 
   useEffect(() => {
     setLines((current) => {
@@ -169,14 +175,17 @@ export default function LegacyWithdrawalJournalEntrySection({
                 {canRemove ? <button type="button" onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))} className="rounded px-2 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-50">Hapus</button> : null}
               </div>
               <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,0.8fr)_minmax(0,0.8fr)]">
-                <select value={line.accountId} onChange={(event) => updateLine(index, "accountId", event.target.value)} disabled={loadingRefs || isBankLine} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" required>
-                  <option value="">Pilih akun COA</option>
-                  {accounts.map((account) => (
-                    <option key={account.id} value={account.id}>
-                      {[account.code, account.name].filter(Boolean).join(" · ")} — {account.submenuName || account.masterName}
-                    </option>
-                  ))}
-                </select>
+                <SearchableDropdown
+                  value={line.accountId}
+                  onChange={(value) => updateLine(index, "accountId", value)}
+                  options={accountOptions}
+                  portal
+                  disabled={loadingRefs || isBankLine}
+                  ariaLabel={`Akun COA baris jurnal ${index + 1}`}
+                  placeholder="Pilih akun COA"
+                  searchPlaceholder="Cari kode, nama, atau kategori akun..."
+                  className="min-w-0"
+                />
                 <input value={line.description} maxLength={255} onChange={(event) => updateLine(index, "description", event.target.value)} placeholder="Deskripsi (opsional)" className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
                 <input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateLine(index, "debitDisplay", event.target.value)} placeholder="Debit (Rp)" disabled={line.kind === "bank" || line.kind === "penalty"} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm disabled:bg-slate-100 disabled:text-slate-500" />
                 <input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateLine(index, "creditDisplay", event.target.value)} placeholder="Kredit (Rp)" disabled={line.kind === "gross"} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm disabled:bg-slate-100 disabled:text-slate-500" />

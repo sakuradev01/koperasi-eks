@@ -1,4 +1,6 @@
+/* eslint-disable react/prop-types */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 /**
  * Searchable select with optional group headers and disabled hierarchy rows
@@ -15,17 +17,25 @@ export default function SearchableDropdown({
   grouped = false,
   disabled = false,
   className = "",
+  ariaLabel,
+  searchPlaceholder = "Cari...",
+  portal = false,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [highlightIdx, setHighlightIdx] = useState(-1);
+  const [menuPosition, setMenuPosition] = useState(null);
   const containerRef = useRef(null);
+  const buttonRef = useRef(null);
   const inputRef = useRef(null);
   const listRef = useRef(null);
+  const menuRef = useRef(null);
 
   useEffect(() => {
     const handleOutsideClick = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
+      const clickedTrigger = containerRef.current?.contains(e.target);
+      const clickedMenu = menuRef.current?.contains(e.target);
+      if (!clickedTrigger && !clickedMenu) {
         setIsOpen(false);
       }
     };
@@ -45,7 +55,17 @@ export default function SearchableDropdown({
 
   const filteredOptions = useMemo(() => {
     if (!search) return flatOptions;
-    const q = search.toLowerCase();
+    const q = search.trim().toLowerCase();
+    if (!q) return flatOptions;
+    if (grouped) {
+      return options.flatMap((group) => {
+        const matches = (group.items || []).filter((opt) => (
+          (opt.label || "").toLowerCase().includes(q)
+          || (opt.sublabel || "").toLowerCase().includes(q)
+        ));
+        return matches.length ? [{ type: "header", label: group.label }, ...matches] : [];
+      });
+    }
     return flatOptions.filter((opt) => {
       if (opt.type === "header") return true;
       if (opt.disabled) {
@@ -57,7 +77,7 @@ export default function SearchableDropdown({
         (opt.sublabel || "").toLowerCase().includes(q)
       );
     });
-  }, [flatOptions, search]);
+  }, [flatOptions, grouped, options, search]);
 
   const selectableOptions = filteredOptions.filter(
     (o) => o.type !== "header" && !o.disabled
@@ -106,9 +126,128 @@ export default function SearchableDropdown({
     }
   }, [highlightIdx, isOpen]);
 
+  useEffect(() => {
+    if (!isOpen || !portal) {
+      setMenuPosition(null);
+      return undefined;
+    }
+
+    const updatePosition = () => {
+      const rect = buttonRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
+      const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - 8);
+      const spaceAbove = Math.max(0, rect.top - 8);
+      const openAbove = spaceBelow < 220 && spaceAbove > spaceBelow;
+      const availableSpace = openAbove ? spaceAbove : spaceBelow;
+      const maxHeight = Math.min(288, availableSpace);
+
+      setMenuPosition({
+        position: "fixed",
+        top: openAbove ? rect.top - maxHeight - 4 : rect.bottom + 4,
+        left: rect.left,
+        width: rect.width,
+        maxHeight,
+        zIndex: 10050,
+      });
+    };
+
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    document.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      document.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [isOpen, portal]);
+
+  const menu = isOpen ? (
+    <div
+      ref={menuRef}
+      style={portal ? menuPosition || undefined : undefined}
+      className={`${portal ? "fixed" : "absolute left-0 top-full mt-1"} ${portal && !menuPosition ? "invisible" : ""} z-[10050] flex max-h-72 w-full flex-col overflow-hidden rounded-lg border border-gray-200 bg-white shadow-xl`}
+    >
+      <div className="shrink-0 border-b border-gray-100 p-2">
+        <input
+          ref={inputRef}
+          type="text"
+          value={search}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setHighlightIdx(0);
+          }}
+          onKeyDown={handleKeyDown}
+          placeholder={searchPlaceholder}
+          aria-label={searchPlaceholder}
+          className="w-full rounded border border-gray-200 px-2.5 py-1.5 text-sm outline-none focus:border-blue-400"
+        />
+      </div>
+      <div ref={listRef} role="listbox" className="min-h-0 flex-1 overflow-y-auto">
+        {filteredOptions.length === 0 && (
+          <div role="status" className="px-3 py-4 text-center text-sm text-gray-400">
+            Tidak ada hasil
+          </div>
+        )}
+        {filteredOptions.map((opt, idx) => {
+          if (opt.type === "header") {
+            return (
+              <div
+                key={`h-${idx}`}
+                role="presentation"
+                className="border-t border-gray-100 bg-gray-50 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-gray-400"
+              >
+                {opt.label}
+              </div>
+            );
+          }
+          if (opt.disabled) {
+            return (
+              <div
+                key={`d-${idx}`}
+                role="presentation"
+                className={`cursor-default select-none px-3 py-1.5 text-sm ${
+                  opt.indent === 1
+                    ? "border-t border-blue-100/50 bg-blue-50/60 pl-5 font-semibold text-blue-700"
+                    : "bg-gray-100 font-bold text-gray-800"
+                }`}
+              >
+                {opt.label}
+              </div>
+            );
+          }
+          const selectIdx = selectableOptions.indexOf(opt);
+          const isHighlighted = selectIdx === highlightIdx;
+          const isSelected = opt.value === value;
+          return (
+            <div
+              key={opt.value || `o-${idx}`}
+              role="option"
+              aria-selected={isSelected}
+              data-selectable
+              onClick={() => {
+                onChange(opt.value);
+                setIsOpen(false);
+                setSearch("");
+              }}
+              className={`cursor-pointer px-3 py-2 text-sm transition ${
+                opt.indent === 2 ? "pl-9" : opt.indent === 1 ? "pl-5" : ""
+              } ${isHighlighted ? "bg-blue-50" : ""} ${
+                isSelected ? "bg-blue-50/50 font-semibold text-blue-700" : "text-gray-700"
+              } hover:bg-blue-50`}
+            >
+              {opt.label}
+              {opt.sublabel && <span className="ml-1 text-xs text-gray-400">{opt.sublabel}</span>}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div ref={containerRef} className={`relative ${className}`}>
       <button
+        ref={buttonRef}
         type="button"
         onClick={() => {
           if (!disabled) {
@@ -118,6 +257,9 @@ export default function SearchableDropdown({
           }
         }}
         disabled={disabled}
+        aria-label={ariaLabel}
+        aria-expanded={isOpen}
+        aria-haspopup="listbox"
         className={`w-full flex items-center justify-between border border-gray-300 rounded-md px-3 py-2.5 text-sm text-left transition
           ${disabled ? "bg-gray-100 cursor-not-allowed" : "bg-white hover:border-blue-400 cursor-pointer"}
           ${isOpen ? "ring-2 ring-blue-500 border-blue-500" : ""}`}
@@ -134,81 +276,7 @@ export default function SearchableDropdown({
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
         </svg>
       </button>
-      {isOpen && (
-        <div className="absolute left-0 top-full z-[10050] mt-1 flex max-h-72 w-full flex-col rounded-lg border border-gray-200 bg-white shadow-xl">
-          <div className="p-2 border-b border-gray-100">
-            <input
-              ref={inputRef}
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setHighlightIdx(0);
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder="Cari..."
-              className="w-full border border-gray-200 rounded px-2.5 py-1.5 text-sm outline-none focus:border-blue-400"
-            />
-          </div>
-          <div ref={listRef} className="overflow-y-auto flex-1">
-            {filteredOptions.length === 0 && (
-              <div className="px-3 py-4 text-sm text-gray-400 text-center">
-                Tidak ada hasil
-              </div>
-            )}
-            {filteredOptions.map((opt, idx) => {
-              if (opt.type === "header") {
-                return (
-                  <div
-                    key={`h-${idx}`}
-                    className="px-3 py-1.5 text-[10px] font-bold text-gray-400 uppercase tracking-wider bg-gray-50 border-t border-gray-100"
-                  >
-                    {opt.label}
-                  </div>
-                );
-              }
-              if (opt.disabled) {
-                return (
-                  <div
-                    key={`d-${idx}`}
-                    className={`px-3 py-1.5 text-sm cursor-default select-none ${
-                      opt.indent === 1
-                        ? "pl-5 text-blue-700 font-semibold bg-blue-50/60 border-t border-blue-100/50"
-                        : "font-bold text-gray-800 bg-gray-100"
-                    }`}
-                  >
-                    {opt.label}
-                  </div>
-                );
-              }
-              const selectIdx = selectableOptions.indexOf(opt);
-              const isHighlighted = selectIdx === highlightIdx;
-              const isSelected = opt.value === value;
-              return (
-                <div
-                  key={opt.value || `o-${idx}`}
-                  data-selectable
-                  onClick={() => {
-                    onChange(opt.value);
-                    setIsOpen(false);
-                    setSearch("");
-                  }}
-                  className={`px-3 py-2 text-sm cursor-pointer transition
-                    ${opt.indent === 2 ? "pl-9" : opt.indent === 1 ? "pl-5" : ""}
-                    ${isHighlighted ? "bg-blue-50" : ""}
-                    ${isSelected ? "text-blue-700 font-semibold bg-blue-50/50" : "text-gray-700"}
-                    hover:bg-blue-50`}
-                >
-                  {opt.label}
-                  {opt.sublabel && (
-                    <span className="ml-1 text-xs text-gray-400">{opt.sublabel}</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
+      {portal && menu && typeof document !== "undefined" ? createPortal(menu, document.body) : menu}
     </div>
   );
 }

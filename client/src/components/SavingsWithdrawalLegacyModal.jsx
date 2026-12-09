@@ -1,7 +1,8 @@
 /* eslint-disable react/prop-types */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { getAllCategories, getAssetsAccounts } from "../api/accountingApi.jsx";
 import api from "../api/index.jsx";
+import SearchableDropdown from "./SearchableDropdown.jsx";
 import LegacyWithdrawalJournalEntrySection from "./LegacyWithdrawalJournalEntrySection.jsx";
 
 const CASH_BANK_SUBMENUS = new Set(["Cash and Bank", "Cash on Hand", "Bank Accounts", "Money in Transit"]);
@@ -31,6 +32,14 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
   const [journalLines, setJournalLines] = useState([]);
   const [accounts, setAccounts] = useState([]);
   const [assetGroups, setAssetGroups] = useState([]);
+  const sourceAccountOptions = useMemo(() => assetGroups.map((group) => ({
+    label: group.label,
+    items: group.accounts.map((account) => ({
+      value: String(account._id),
+      label: [account.accountCode, account.accountName].filter(Boolean).join(" · "),
+      sublabel: group.label,
+    })),
+  })), [assetGroups]);
   const [loadingRefs, setLoadingRefs] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -132,7 +141,21 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
             <p className="mb-3 text-xs text-slate-500">Isi berdasarkan bukti transfer yang akan diunggah.</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label className="text-sm font-medium text-slate-700">Tanggal transfer *<input type="date" value={transferDate} onChange={(event) => setTransferDate(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required /></label>
-              <label className="text-sm font-medium text-slate-700">Akun kas/bank sumber *<select value={accountId} onChange={(event) => setAccountId(event.target.value)} disabled={loadingRefs} className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required><option value="">Pilih akun yang dipakai transfer</option>{assetGroups.map((group) => <optgroup key={group.label} label={group.label}>{group.accounts.map((account) => <option key={account._id} value={account._id}>{account.accountCode ? `${account.accountCode} — ` : ""}{account.accountName}</option>)}</optgroup>)}</select></label>
+              <div>
+                <p className="text-sm font-medium text-slate-700">Akun kas/bank sumber *</p>
+                <SearchableDropdown
+                  value={accountId}
+                  onChange={setAccountId}
+                  options={sourceAccountOptions}
+                  grouped
+                  portal
+                  disabled={loadingRefs}
+                  ariaLabel="Akun kas atau bank sumber"
+                  placeholder="Pilih akun yang dipakai transfer"
+                  searchPlaceholder="Cari kode atau nama akun kas/bank..."
+                  className="mt-1"
+                />
+              </div>
               <label className="text-sm font-medium text-slate-700">Nama pengirim sesuai bukti *<input value={paidBy} onChange={(event) => setPaidBy(event.target.value)} placeholder="Nama pada bukti transfer" className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2" required /></label>
               <label className="text-sm font-medium text-slate-700">Bukti transfer *<input type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={(event) => setProofFile(event.target.files?.[0] || null)} className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" required /></label>
             </div>
