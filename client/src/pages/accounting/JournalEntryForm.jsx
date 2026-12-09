@@ -74,6 +74,7 @@ export default function JournalEntryForm() {
   const [loading, setLoading] = useState(isEditing);
   const [saving, setSaving] = useState(false);
   const [accounts, setAccounts] = useState([]);
+  const [editBlockedMessage, setEditBlockedMessage] = useState("");
   const [form, setForm] = useState({
     transactionDate: new Date().toISOString().slice(0, 10),
     description: "",
@@ -88,6 +89,7 @@ export default function JournalEntryForm() {
         setLoading(false);
         return;
       }
+      setEditBlockedMessage("");
       setLoading(true);
       try {
         const [categoryResponse, entryResponse] = await Promise.all([
@@ -99,6 +101,10 @@ export default function JournalEntryForm() {
         if (isEditing) {
           if (!entryResponse?.success || !entryResponse.data) throw new Error("Journal entry not found.");
           const entry = entryResponse.data;
+          if (entry.savingsWithdrawalId) {
+            setEditBlockedMessage("Jurnal penutupan tabungan ini terhubung dengan bukti pembayaran dan saat ini dikunci dari penyuntingan.");
+            return;
+          }
           setForm({
             transactionDate: new Date(entry.transactionDate).toISOString().slice(0, 10),
             description: entry.description || "",
@@ -199,6 +205,20 @@ export default function JournalEntryForm() {
     );
   }
   if (loading) return <div className="p-6 text-sm text-gray-500">Loading journal entry…</div>;
+  if (editBlockedMessage) {
+    return (
+      <div className="journal-entry-page">
+        <div className="journal-entry-card max-w-2xl">
+          <p className="journal-entry-eyebrow">ACCOUNTING / TRANSACTIONS</p>
+          <h1 className="mt-2 text-lg font-semibold text-gray-900">Jurnal tidak dapat diedit di sini</h1>
+          <p className="mt-2 text-sm text-gray-600">{editBlockedMessage}</p>
+          <button type="button" className="journal-entry-secondary mt-4" onClick={() => navigate("/akuntansi/transaksi")}>
+            Kembali ke Transaksi
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="journal-entry-page">

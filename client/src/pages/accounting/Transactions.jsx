@@ -110,6 +110,61 @@ function buildJournalEntryDisplayLines(entry) {
   ]);
 }
 
+function buildTransactionDisplayRows(rows) {
+  const rowsByJournalEntry = new Map();
+  rows.forEach((row) => {
+    if (row.entryType !== "journal_entry" || !row.savingsWithdrawalId || !row.journalEntryId) return;
+    const entryId = String(row.journalEntryId);
+    rowsByJournalEntry.set(entryId, [...(rowsByJournalEntry.get(entryId) || []), row]);
+  });
+
+  const displayRows = [];
+  const processedEntryIds = new Set();
+
+  rows.forEach((row) => {
+    const entryId = row.entryType === "journal_entry" && row.savingsWithdrawalId && row.journalEntryId
+      ? String(row.journalEntryId)
+      : "";
+    if (!entryId || processedEntryIds.has(entryId)) {
+      if (!entryId) displayRows.push(row);
+      return;
+    }
+
+    const entryRows = rowsByJournalEntry.get(entryId) || [row];
+    const journalLines = buildJournalEntryDisplayLines({
+      savingsWithdrawalId: row.savingsWithdrawalId,
+      lines: row.journalLines,
+    });
+    const hasPairedDisplay = journalLines.some((line) => line._displayPairSide);
+    if (!hasPairedDisplay) {
+      displayRows.push(row);
+      return;
+    }
+
+    processedEntryIds.add(entryId);
+    const rowByLineId = new Map(entryRows
+      .filter((entryRow) => entryRow.journalLineId)
+      .map((entryRow) => [String(entryRow.journalLineId), entryRow]));
+    const pairedRows = journalLines.flatMap((line) => {
+      const sourceRow = rowByLineId.get(String(line._id || ""));
+      if (!sourceRow) return [];
+      if (line._displayPairSide !== "debit") return [sourceRow];
+
+      return [{
+        ...sourceRow,
+        amount: Number(line.debit || 0),
+        displayRowKey: `${sourceRow._id}:paired-debit:${line._displayPairIndex}`,
+        displayOnlySplit: true,
+        displaySelectionLeader: line._displayPairIndex === 0,
+      }];
+    });
+
+    displayRows.push(...(pairedRows.length ? pairedRows : entryRows));
+  });
+
+  return displayRows;
+}
+
 // ==================== SEARCHABLE DROPDOWN COMPONENT ====================
 function SearchableDropdown({ value, onChange, options, placeholder = "Select...", grouped = false, disabled = false, className = "" }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -675,6 +730,12 @@ export default function Transactions() {
   }, [appliedFilters]);
 
   const filteredTransactions = transactions;
+  const hasAppliedAmountFilter = Boolean(appliedFilters.amountMin || appliedFilters.amountMax);
+  const tableTransactions = useMemo(() => (
+    reconMode || hasReportCategoryFilter || hasAppliedAmountFilter
+      ? filteredTransactions
+      : buildTransactionDisplayRows(filteredTransactions)
+  ), [activeRecon, filteredTransactions, hasAppliedAmountFilter, hasReportCategoryFilter, reconMode]);
 
   useEffect(() => {
     if (!reportHighlightId) return;
@@ -1538,6 +1599,11 @@ export default function Transactions() {
         <div className="bg-white rounded-xl shadow-[0_0_10px_rgba(0,0,0,0.06)] border border-gray-100 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
+              {tableTransactions.length > filteredTransactions.length && (
+                <caption className="caption-bottom px-4 py-2 text-left text-xs text-gray-500">
+                  Legacy withdrawal debit amounts are paired with their credits for display; saved journal values are unchanged.
+                </caption>
+              )}
               <thead>
                 <tr className="border-b border-gray-200">
                   <th className="px-4 py-3 w-10">
@@ -1566,10 +1632,11 @@ export default function Transactions() {
                 </tr>
               </thead>
               <tbody>
-                {filteredTransactions.map((txn, txnIdx) => {
+                {tableTransactions.map((txn, txnIdx) => {
                   const isDeposit = txn.transactionType === "Deposit";
                   const invoiceId = detectInvoiceId(txn.description);
                   const isJournalEntry = txn.entryType === "journal_entry";
+                  const rowKey = txn.displayRowKey || txn._id;
                   const isReportHighlighted = reportHighlightId && (
                     String(txn._id) === String(reportHighlightId)
                     || (txn.journalEntryId && `journal:${txn.journalEntryId}` === String(reportHighlightId))
@@ -1634,15 +1701,17 @@ export default function Transactions() {
                   // ===== NORMAL MODE ROW =====
                   return (
                     <tr
-                      key={txn._id}
+                      key={rowKey}
                       ref={isReportHighlighted ? highlightedRowRef : null}
                       className={`border-b border-gray-50 hover:bg-pink-50/20 transition ${
                         txn.isReconciled ? "shadow-[inset_3px_0_0_theme(colors.pink.500)] bg-pink-50/30" : ""
                       } ${isReportHighlighted ? "bg-amber-50 shadow-[inset_3px_0_0_theme(colors.amber.500)]" : ""}`}>
                       <td className="px-4 py-3.5">
-                        <input type="checkbox" checked={selectedRows.has(txn._id)}
-                          onChange={() => toggleRowSelect(txn._id)}
-                          className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
+                        {txn.displayOnlySplit && !txn.displaySelectionLeader ? null : (
+                          <input type="checkbox" checked={selectedRows.has(txn._id)}
+                            onChange={() => toggleRowSelect(txn._id)}
+                            className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
+                        )}
                       </td>
                       <td className="px-3 py-3.5 text-gray-700 whitespace-nowrap text-xs">
                         <strong>{new Date(txn.transactionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</strong>
@@ -1705,7 +1774,8 @@ export default function Transactions() {
                           : `${journalRunningBalances[0]?.currency || txn.accountId?.currency || "Rp"} ${formatNumber(txn.runningBalance)}`}
                       </td>
                       <td className="px-3 py-3.5 text-center">
-                        <div className="flex items-center justify-center gap-1">
+                        {txn.displayOnlySplit && !txn.displaySelectionLeader ? null : (
+                          <div className="flex items-center justify-center gap-1">
                           {/* Receipt button */}
                           {!isJournalEntry && <button
                             onClick={() => {
@@ -1739,8 +1809,8 @@ export default function Transactions() {
                           )}
 
                           {/* Horizontal dots menu */}
-                          <div className="relative" ref={openRowDropdown === txn._id ? rowDropdownRef : null}>
-                            <button onClick={() => setOpenRowDropdown(openRowDropdown === txn._id ? null : txn._id)}
+                          <div className="relative" ref={openRowDropdown === rowKey ? rowDropdownRef : null}>
+                            <button onClick={() => setOpenRowDropdown(openRowDropdown === rowKey ? null : rowKey)}
                               className="w-7 h-7 rounded-full flex items-center justify-center hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition">
                               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                                 <circle cx="12" cy="12" r="1" />
@@ -1748,7 +1818,7 @@ export default function Transactions() {
                                 <circle cx="5" cy="12" r="1" />
                               </svg>
                             </button>
-                            {openRowDropdown === txn._id && (
+                            {openRowDropdown === rowKey && (
                               <div className="absolute right-0 top-full mt-1 bg-white border border-gray-200 rounded-lg shadow-xl py-1 z-20 min-w-[130px]">
                                 {isJournalEntry ? (
                                   <>
@@ -1772,7 +1842,8 @@ export default function Transactions() {
                               </div>
                             )}
                           </div>
-                        </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -2227,7 +2298,7 @@ export default function Transactions() {
             </div>
             <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3">
               <button type="button" onClick={() => setJournalDetail(null)} className="px-5 py-2.5 text-sm font-medium text-gray-600 border border-gray-300 rounded-full hover:bg-gray-50">Close</button>
-              {canEditJournalEntry && <button type="button" onClick={() => { const entryId = journalDetail._id; setJournalDetail(null); navigate(`/accounting/journal-entry/${entryId}/edit`); }} className="px-5 py-2.5 text-sm font-medium text-white bg-pink-600 rounded-full hover:bg-pink-700">Edit entry</button>}
+              {canEditJournalEntry && !journalDetail.savingsWithdrawalId && <button type="button" onClick={() => { const entryId = journalDetail._id; setJournalDetail(null); navigate(`/accounting/journal-entry/${entryId}/edit`); }} className="px-5 py-2.5 text-sm font-medium text-white bg-pink-600 rounded-full hover:bg-pink-700">Edit entry</button>}
             </div>
           </div>
         </div>
