@@ -21,27 +21,30 @@ import {
   calculateRunningBalances,
   calculateRunningBalancesFromMovements,
 } from "../../utils/runningBalance.js";
+import { normalBalanceMovement } from "../../utils/accountingReportMath.js";
 
-const CASH_BANK_SUBMENUS = new Set([
-  "Cash and Bank",
-  "Cash on Hand",
-  "Bank Accounts",
-  "Money in Transit",
-]);
-
-async function calculateCashJournalRunningBalances(journalRows = []) {
-  const cashLines = journalRows.flatMap((row) => {
+async function calculateJournalEntryRunningBalances(journalRows = []) {
+  const accountDetails = new Map();
+  const visibleLines = journalRows.flatMap((row) => {
     const lines = (row.journalLines || []).filter((line) => (
-      (!row.journalLineId || String(line._id) === String(row.journalLineId))
-      && CASH_BANK_SUBMENUS.has(line.accountId?.submenuId?.submenuName)
+      !row.journalLineId || String(line._id) === String(row.journalLineId)
     ));
-    return lines.map((line) => ({
-      accountId: String(line.accountId?._id || line.accountId || ""),
-      transactionDate: row.transactionDate,
-    }));
-  }).filter((line) => mongoose.Types.ObjectId.isValid(line.accountId));
+    return lines.flatMap((line) => {
+      const account = line.accountId;
+      const accountId = String(account?._id || account || "");
+      if (!mongoose.Types.ObjectId.isValid(accountId)) return [];
+      const masterName = account?.submenuId?.masterId?.masterName || "Assets";
+      accountDetails.set(accountId, {
+        accountName: account?.accountName || "Account",
+        accountCode: account?.accountCode || "",
+        currency: account?.currency || "Rp",
+        masterName,
+      });
+      return [{ accountId, transactionDate: row.transactionDate }];
+    });
+  });
 
-  const accountIds = [...new Set(cashLines.map((line) => line.accountId))];
+  const accountIds = [...accountDetails.keys()];
   if (!accountIds.length) return new Map();
 
   const objectIds = accountIds.map((id) => new mongoose.Types.ObjectId(id));
@@ -83,14 +86,8 @@ async function calculateCashJournalRunningBalances(journalRows = []) {
       {
         $group: {
           _id: "$lines.accountId",
-          balance: {
-            $sum: {
-              $subtract: [
-                { $ifNull: ["$lines.debit", 0] },
-                { $ifNull: ["$lines.credit", 0] },
-              ],
-            },
-          },
+          debit: { $sum: { $ifNull: ["$lines.debit", 0] } },
+          credit: { $sum: { $ifNull: ["$lines.credit", 0] } },
         },
       },
     ]),
@@ -104,20 +101,24 @@ async function calculateCashJournalRunningBalances(journalRows = []) {
     ledgerBalances.set(String(row._id), (ledgerBalances.get(String(row._id)) || 0) + (Number(row.balance) || 0));
   }
   for (const row of journalTotals) {
-    ledgerBalances.set(String(row._id), (ledgerBalances.get(String(row._id)) || 0) + (Number(row.balance) || 0));
+    const accountId = String(row._id);
+    const masterName = accountDetails.get(accountId)?.masterName || "Assets";
+    const normalBalance = normalBalanceMovement(masterName, row.debit, row.credit);
+    ledgerBalances.set(accountId, (ledgerBalances.get(accountId) || 0) + normalBalance);
   }
 
   const journalHistoryRows = journalHistory.flatMap((entry) => (entry.lines || []).flatMap((line) => {
     const accountId = String(line.accountId || "");
     if (!ledgerBalances.has(accountId)) return [];
-    const signedAmount = (Number(line.debit) || 0) - (Number(line.credit) || 0);
+    const masterName = accountDetails.get(accountId)?.masterName || "Assets";
+    const signedAmount = normalBalanceMovement(masterName, line.debit, line.credit);
     return [{
       _id: `journal:${entry._id}:${line._id}`,
       journalEntryId: String(entry._id),
       accountId,
       transactionDate: entry.transactionDate,
       createdAt: entry.createdAt,
-      transactionType: signedAmount >= 0 ? "Deposit" : "Withdrawal",
+      signedAmount,
       amount: Math.abs(signedAmount),
     }];
   }));
@@ -127,7 +128,7 @@ async function calculateCashJournalRunningBalances(journalRows = []) {
     const accountId = String(row.accountId);
     const entryId = row.journalEntryId;
     const key = `${entryId}:${accountId}`;
-    const signedAmount = row.transactionType === "Deposit" ? row.amount : -row.amount;
+    const signedAmount = row.signedAmount;
     const existing = groupedJournalHistory.get(key);
     if (existing) {
       existing.signedAmount += signedAmount;
@@ -918,27 +919,26 @@ export const getTransactions = async (req, res) => {
       : combinedRows.slice((page - 1) * limit, page * limit);
 
     const pageJournalRows = data.filter((row) => row.entryType === "journal_entry");
-    const journalCashRunningBalances = await calculateCashJournalRunningBalances(pageJournalRows);
+    const journalRunningBalanceMap = await calculateJournalEntryRunningBalances(pageJournalRows);
     if (pageJournalRows.length) {
       data = data.map((row) => {
         if (row.entryType !== "journal_entry") return row;
-        const cashLines = (row.journalLines || []).filter((line) => (
-          CASH_BANK_SUBMENUS.has(line.accountId?.submenuId?.submenuName)
-          && (!row.journalLineId || String(line._id) === String(row.journalLineId))
+        const visibleLines = (row.journalLines || []).filter((line) => (
+          !row.journalLineId || String(line._id) === String(row.journalLineId)
         ));
-        const runningBalanceByAccount = [...new Map(cashLines.map((line) => {
+        const runningBalanceByAccount = [...new Map(visibleLines.map((line) => {
           const accountId = String(line.accountId?._id || line.accountId || "");
           return [accountId, {
             accountId,
-            accountName: line.accountId?.accountName || "Cash/bank account",
+            accountName: line.accountId?.accountName || "COA",
             accountCode: line.accountId?.accountCode || "",
             currency: line.accountId?.currency || "Rp",
-            balance: journalCashRunningBalances.get(`journal:${row.journalEntryId}:${accountId}`) ?? null,
+            balance: journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null,
           }];
         })).values()];
         const accountId = String(row.accountId?._id || row.accountId || "");
         const runningBalance = row.journalLineId
-          ? journalCashRunningBalances.get(`journal:${row.journalEntryId}:${accountId}`) ?? null
+          ? journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null
           : runningBalanceByAccount.length === 1
             ? runningBalanceByAccount[0].balance
             : null;
