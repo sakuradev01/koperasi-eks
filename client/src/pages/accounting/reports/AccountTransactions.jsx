@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   getAccountTransactionsReport,
@@ -38,6 +38,110 @@ function triggerBlobDownload(response, fallbackName) {
   anchor.click();
   document.body.removeChild(anchor);
   URL.revokeObjectURL(url);
+}
+
+function getAccountOptionLabel(option) {
+  return String(option?.name || "")
+    .trim()
+    .replace(/^└\s*/, "");
+}
+
+function AccountSearchSelect({ options, value, onChange }) {
+  const selectedOption = options.find((option) => String(option.id) === String(value))
+    || options.find((option) => option.id === "all")
+    || options[0];
+  const selectedLabel = getAccountOptionLabel(selectedOption);
+  const [query, setQuery] = useState(selectedLabel);
+  const [isOpen, setIsOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const listId = "at-account-filter-options";
+
+  useEffect(() => {
+    if (!isOpen) setQuery(selectedLabel);
+  }, [isOpen, selectedLabel]);
+
+  const filteredOptions = useMemo(() => {
+    const normalizedQuery = query.trim().toLocaleLowerCase("id-ID");
+    if (!normalizedQuery || query === selectedLabel) return options;
+    return options.filter((option) => getAccountOptionLabel(option).toLocaleLowerCase("id-ID").includes(normalizedQuery));
+  }, [options, query, selectedLabel]);
+
+  const selectOption = (option) => {
+    onChange(String(option.id));
+    setQuery(getAccountOptionLabel(option));
+    setIsOpen(false);
+    setActiveIndex(0);
+  };
+
+  const handleKeyDown = (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setIsOpen(true);
+      setActiveIndex((index) => Math.min(index < 0 ? 0 : index + 1, Math.max(filteredOptions.length - 1, 0)));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setIsOpen(true);
+      setActiveIndex((index) => Math.max(index - 1, 0));
+    } else if (event.key === "Enter" && isOpen && filteredOptions[activeIndex]) {
+      event.preventDefault();
+      selectOption(filteredOptions[activeIndex]);
+    } else if (event.key === "Escape") {
+      setIsOpen(false);
+      setQuery(selectedLabel);
+    }
+  };
+
+  return (
+    <div className="at-account-search">
+      <input
+        id="at-account-filter"
+        type="text"
+        role="combobox"
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-expanded={isOpen}
+        aria-controls={listId}
+        aria-activedescendant={isOpen && filteredOptions[activeIndex] ? `${listId}-${activeIndex}` : undefined}
+        value={query}
+        placeholder="Cari akun COA..."
+        onFocus={(event) => {
+          event.target.select();
+          setIsOpen(true);
+        }}
+        onBlur={() => {
+          setIsOpen(false);
+          setQuery(selectedLabel);
+        }}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setActiveIndex(0);
+          setIsOpen(true);
+        }}
+        onKeyDown={handleKeyDown}
+      />
+      {isOpen && (
+        <ul id={listId} role="listbox" className="at-account-search-options">
+          {filteredOptions.length ? filteredOptions.map((option, index) => (
+            <li
+              id={`${listId}-${index}`}
+              key={option.id}
+              role="option"
+              aria-selected={String(option.id) === String(value)}
+              className={index === activeIndex ? "active" : ""}
+              title={getAccountOptionLabel(option)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => selectOption(option)}
+            >
+              {getAccountOptionLabel(option)}
+            </li>
+          )) : (
+            <li role="option" aria-disabled="true" className="at-account-search-empty">Akun tidak ditemukan.</li>
+          )}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 export default function AccountTransactions() {
@@ -156,22 +260,13 @@ export default function AccountTransactions() {
         <div className="at-filter-row">
           <div className="at-filter-group wide">
             <label htmlFor="at-account-filter">Account</label>
-            <select
-              id="at-account-filter"
+            <AccountSearchSelect
+              options={payload.accountsHierarchy || []}
               value={filters.account_filter}
-              onChange={(event) =>
-                setFilters((prev) => ({
-                  ...prev,
-                  account_filter: event.target.value,
-                }))
+              onChange={(accountFilter) =>
+                setFilters((prev) => ({ ...prev, account_filter: accountFilter }))
               }
-            >
-              {(payload.accountsHierarchy || []).map((accountOption) => (
-                <option key={accountOption.id} value={accountOption.id}>
-                  {accountOption.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div className="at-filter-group">

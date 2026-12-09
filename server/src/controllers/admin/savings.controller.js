@@ -1,4 +1,5 @@
 import { Savings } from "../../models/savings.model.js";
+import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import { Member } from "../../models/member.model.js";
 import { Product } from "../../models/product.model.js";
 import mongoose from "mongoose";
@@ -41,19 +42,33 @@ const getAllSavings = asyncHandler(async (req, res) => {
 
   const total = await Savings.countDocuments(query);
 
-  // Calculate summary totals from ALL records (not just paginated)
-  const summaryResult = await Savings.aggregate([
-    { $match: { status: "Approved" } },
-    {
-      $group: {
-        _id: "$type",
-        totalAmount: { $sum: "$amount" }
+  // Keep totals independent of the current page and include paid closures,
+  // which are stored in SavingsWithdrawal rather than legacy Penarikan rows.
+  const [summaryResult, paidWithdrawalSummary] = await Promise.all([
+    Savings.aggregate([
+      { $match: { status: "Approved" } },
+      {
+        $group: {
+          _id: "$type",
+          totalAmount: { $sum: "$amount" }
+        }
       }
-    }
+    ]),
+    SavingsWithdrawal.aggregate([
+      { $match: { status: "paid" } },
+      {
+        $group: {
+          _id: null,
+          totalAmount: { $sum: "$grossAmount" }
+        }
+      }
+    ]),
   ]);
 
   const totalSetoran = summaryResult.find(s => s._id === "Setoran")?.totalAmount || 0;
-  const totalPenarikan = summaryResult.find(s => s._id === "Penarikan")?.totalAmount || 0;
+  const legacyTotalPenarikan = summaryResult.find(s => s._id === "Penarikan")?.totalAmount || 0;
+  const closedSavingsPenarikan = paidWithdrawalSummary[0]?.totalAmount || 0;
+  const totalPenarikan = legacyTotalPenarikan + closedSavingsPenarikan;
   const saldo = totalSetoran - totalPenarikan;
 
   res.status(200).json(
