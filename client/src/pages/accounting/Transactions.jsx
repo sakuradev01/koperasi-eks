@@ -1553,6 +1553,9 @@ export default function Transactions() {
                     .map((split) => split.categoryName)
                     .filter(Boolean)
                     .join(", ");
+                  const journalRunningBalances = isJournalEntry && Array.isArray(txn.runningBalanceByAccount)
+                    ? txn.runningBalanceByAccount
+                    : [];
 
                   if (reconMode && activeRecon) {
                     // ===== RECONCILIATION MODE ROW =====
@@ -1651,9 +1654,24 @@ export default function Transactions() {
                       <td className={`px-3 py-3.5 text-right font-mono text-sm font-semibold whitespace-nowrap ${
                         Number(txn.runningBalance) < 0 ? "text-red-600" : "text-emerald-600"
                       }`}>
-                        {txn.runningBalance === null || txn.runningBalance === undefined
+                        {journalRunningBalances.length > 0 && txn.accountId?.accountName === "Multiple accounts" ? (
+                          <div className="space-y-1 whitespace-normal text-right">
+                            {journalRunningBalances.map((accountBalance) => (
+                              <div key={accountBalance.accountId} title={accountBalance.accountName}>
+                                <span className="block text-[10px] font-medium text-gray-500">
+                                  {accountBalance.accountCode ? `${accountBalance.accountCode} · ` : ""}{accountBalance.accountName}
+                                </span>
+                                <span className={Number(accountBalance.balance) < 0 ? "text-red-600" : "text-emerald-600"}>
+                                  {accountBalance.balance === null || accountBalance.balance === undefined
+                                    ? "-"
+                                    : `${accountBalance.currency || "Rp"} ${formatNumber(accountBalance.balance)}`}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        ) : txn.runningBalance === null || txn.runningBalance === undefined
                           ? "-"
-                          : `${txn.accountId?.currency || "Rp"} ${formatNumber(txn.runningBalance)}`}
+                          : `${journalRunningBalances[0]?.currency || txn.accountId?.currency || "Rp"} ${formatNumber(txn.runningBalance)}`}
                       </td>
                       <td className="px-3 py-3.5 text-center">
                         <div className="flex items-center justify-center gap-1">
