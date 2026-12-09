@@ -422,6 +422,9 @@ export const getTransactions = async (req, res) => {
     const searchText = (firstQueryValue(req.query, ["search"]) || "").slice(0, 120);
     const transactionType = normalizeTransactionType(firstQueryValue(req.query, ["transactionType", "type"]));
     const reviewed = firstQueryValue(req.query, ["reviewed"]);
+    const excludeLinkedWithdrawalJournals = ["true", "1"].includes(
+      String(firstQueryValue(req.query, ["exclude_linked_withdrawal_journals", "excludeLinkedWithdrawalJournals"]) || "").toLowerCase(),
+    );
     const amountMin = firstQueryValue(req.query, ["amountMin", "amount_min"]);
     const amountMax = firstQueryValue(req.query, ["amountMax", "amount_max"]);
     const categoryId = requestedCategoryId && mongoose.Types.ObjectId.isValid(requestedCategoryId)
@@ -818,6 +821,12 @@ export const getTransactions = async (req, res) => {
         journalConditions.push({ $or: clauses });
       }
       const journalMongoFilter = journalConditions.length ? { $and: journalConditions } : {};
+      if (excludeLinkedWithdrawalJournals) {
+        journalMongoFilter.$and = [
+          ...(journalMongoFilter.$and || []),
+          { $or: [{ savingsWithdrawalId: { $exists: false } }, { savingsWithdrawalId: null }] },
+        ];
+      }
       const journalEntries = await JournalEntry.find(journalMongoFilter)
         .populate({
           path: "lines.accountId",

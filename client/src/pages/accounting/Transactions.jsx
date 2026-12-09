@@ -110,61 +110,6 @@ function buildJournalEntryDisplayLines(entry) {
   ]);
 }
 
-function buildTransactionDisplayRows(rows) {
-  const rowsByJournalEntry = new Map();
-  rows.forEach((row) => {
-    if (row.entryType !== "journal_entry" || !row.savingsWithdrawalId || !row.journalEntryId) return;
-    const entryId = String(row.journalEntryId);
-    rowsByJournalEntry.set(entryId, [...(rowsByJournalEntry.get(entryId) || []), row]);
-  });
-
-  const displayRows = [];
-  const processedEntryIds = new Set();
-
-  rows.forEach((row) => {
-    const entryId = row.entryType === "journal_entry" && row.savingsWithdrawalId && row.journalEntryId
-      ? String(row.journalEntryId)
-      : "";
-    if (!entryId || processedEntryIds.has(entryId)) {
-      if (!entryId) displayRows.push(row);
-      return;
-    }
-
-    const entryRows = rowsByJournalEntry.get(entryId) || [row];
-    const journalLines = buildJournalEntryDisplayLines({
-      savingsWithdrawalId: row.savingsWithdrawalId,
-      lines: row.journalLines,
-    });
-    const hasPairedDisplay = journalLines.some((line) => line._displayPairSide);
-    if (!hasPairedDisplay) {
-      displayRows.push(row);
-      return;
-    }
-
-    processedEntryIds.add(entryId);
-    const rowByLineId = new Map(entryRows
-      .filter((entryRow) => entryRow.journalLineId)
-      .map((entryRow) => [String(entryRow.journalLineId), entryRow]));
-    const pairedRows = journalLines.flatMap((line) => {
-      const sourceRow = rowByLineId.get(String(line._id || ""));
-      if (!sourceRow) return [];
-      if (line._displayPairSide !== "debit") return [sourceRow];
-
-      return [{
-        ...sourceRow,
-        amount: Number(line.debit || 0),
-        displayRowKey: `${sourceRow._id}:paired-debit:${line._displayPairIndex}`,
-        displayOnlySplit: true,
-        displaySelectionLeader: line._displayPairIndex === 0,
-      }];
-    });
-
-    displayRows.push(...(pairedRows.length ? pairedRows : entryRows));
-  });
-
-  return displayRows;
-}
-
 // ==================== SEARCHABLE DROPDOWN COMPONENT ====================
 function SearchableDropdown({ value, onChange, options, placeholder = "Select...", grouped = false, disabled = false, className = "" }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -578,14 +523,17 @@ export default function Transactions() {
     const requestId = ++transactionRequestId.current;
     setLoading(true);
     try {
-      const txnRes = await getTransactions(selectedAccountId || null, buildTransactionRequestParams({
-        reportQuery,
-        page: transactionPage,
-        pageSize: transactionPageSize,
-        sortBy,
-        appliedFilters,
-        searchQuery: serverSearchQuery,
-      }));
+      const txnRes = await getTransactions(selectedAccountId || null, {
+        ...buildTransactionRequestParams({
+          reportQuery,
+          page: transactionPage,
+          pageSize: transactionPageSize,
+          sortBy,
+          appliedFilters,
+          searchQuery: serverSearchQuery,
+        }),
+        exclude_linked_withdrawal_journals: !reconMode && !hasReportCategoryFilter,
+      });
       if (requestId !== transactionRequestId.current) return;
       if (txnRes.success) {
         setTransactions(txnRes.data || []);
@@ -613,7 +561,7 @@ export default function Transactions() {
     } finally {
       if (requestId === transactionRequestId.current) setLoading(false);
     }
-  }, [appliedFilters, reportQuery, selectedAccountId, serverSearchQuery, sortBy, transactionPage, transactionPageSize]);
+  }, [appliedFilters, hasReportCategoryFilter, reconMode, reportQuery, selectedAccountId, serverSearchQuery, sortBy, transactionPage, transactionPageSize]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
@@ -730,12 +678,7 @@ export default function Transactions() {
   }, [appliedFilters]);
 
   const filteredTransactions = transactions;
-  const hasAppliedAmountFilter = Boolean(appliedFilters.amountMin || appliedFilters.amountMax);
-  const tableTransactions = useMemo(() => (
-    reconMode || hasReportCategoryFilter || hasAppliedAmountFilter
-      ? filteredTransactions
-      : buildTransactionDisplayRows(filteredTransactions)
-  ), [activeRecon, filteredTransactions, hasAppliedAmountFilter, hasReportCategoryFilter, reconMode]);
+  const tableTransactions = filteredTransactions;
 
   useEffect(() => {
     if (!reportHighlightId) return;
@@ -1599,11 +1542,6 @@ export default function Transactions() {
         <div className="bg-white rounded-xl shadow-[0_0_10px_rgba(0,0,0,0.06)] border border-gray-100 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              {tableTransactions.length > filteredTransactions.length && (
-                <caption className="caption-bottom px-4 py-2 text-left text-xs text-gray-500">
-                  Legacy withdrawal debit amounts are paired with their credits for display; saved journal values are unchanged.
-                </caption>
-              )}
               <thead>
                 <tr className="border-b border-gray-200">
                   <th className="px-4 py-3 w-10">
@@ -1636,7 +1574,7 @@ export default function Transactions() {
                   const isDeposit = txn.transactionType === "Deposit";
                   const invoiceId = detectInvoiceId(txn.description);
                   const isJournalEntry = txn.entryType === "journal_entry";
-                  const rowKey = txn.displayRowKey || txn._id;
+                  const rowKey = txn._id;
                   const isReportHighlighted = reportHighlightId && (
                     String(txn._id) === String(reportHighlightId)
                     || (txn.journalEntryId && `journal:${txn.journalEntryId}` === String(reportHighlightId))
@@ -1707,11 +1645,9 @@ export default function Transactions() {
                         txn.isReconciled ? "shadow-[inset_3px_0_0_theme(colors.pink.500)] bg-pink-50/30" : ""
                       } ${isReportHighlighted ? "bg-amber-50 shadow-[inset_3px_0_0_theme(colors.amber.500)]" : ""}`}>
                       <td className="px-4 py-3.5">
-                        {txn.displayOnlySplit && !txn.displaySelectionLeader ? null : (
-                          <input type="checkbox" checked={selectedRows.has(txn._id)}
-                            onChange={() => toggleRowSelect(txn._id)}
-                            className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
-                        )}
+                        <input type="checkbox" checked={selectedRows.has(txn._id)}
+                          onChange={() => toggleRowSelect(txn._id)}
+                          className="w-4 h-4 text-pink-600 rounded border-gray-300 focus:ring-pink-500" />
                       </td>
                       <td className="px-3 py-3.5 text-gray-700 whitespace-nowrap text-xs">
                         <strong>{new Date(txn.transactionDate).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</strong>
