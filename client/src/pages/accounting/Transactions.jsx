@@ -80,6 +80,36 @@ function detectInvoiceId(description) {
   return match ? match[1] : null;
 }
 
+function buildJournalEntryDisplayLines(entry) {
+  const lines = Array.isArray(entry?.lines) ? entry.lines : [];
+  if (!entry?.savingsWithdrawalId) return lines;
+
+  const debitLines = lines.filter((line) => Number(line.debit || 0) > 0 && Number(line.credit || 0) === 0);
+  const creditLines = lines.filter((line) => Number(line.credit || 0) > 0 && Number(line.debit || 0) === 0);
+  const debitTotalCents = debitLines.reduce((sum, line) => sum + Math.round(Number(line.debit || 0) * 100), 0);
+  const creditTotalCents = creditLines.reduce((sum, line) => sum + Math.round(Number(line.credit || 0) * 100), 0);
+
+  if (debitLines.length !== 1 || creditLines.length < 2 || debitTotalCents !== creditTotalCents) return lines;
+
+  const debitLine = debitLines[0];
+  return creditLines.flatMap((creditLine, pairIndex) => [
+    {
+      ...debitLine,
+      _displayKey: `${debitLine._id}:paired-debit:${pairIndex}`,
+      _displayPairIndex: pairIndex,
+      _displayPairSide: "debit",
+      debit: Number(creditLine.credit || 0),
+      credit: 0,
+    },
+    {
+      ...creditLine,
+      _displayKey: `${creditLine._id}:paired-credit:${pairIndex}`,
+      _displayPairIndex: pairIndex,
+      _displayPairSide: "credit",
+    },
+  ]);
+}
+
 // ==================== SEARCHABLE DROPDOWN COMPONENT ====================
 function SearchableDropdown({ value, onChange, options, placeholder = "Select...", grouped = false, disabled = false, className = "" }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -339,6 +369,7 @@ export default function Transactions() {
   const [showModal, setShowModal] = useState(false);
   const [editingTxn, setEditingTxn] = useState(null);
   const [journalDetail, setJournalDetail] = useState(null);
+  const journalDetailDisplayLines = useMemo(() => buildJournalEntryDisplayLines(journalDetail), [journalDetail]);
   const [form, setForm] = useState({
     transactionDate: new Date().toISOString().split("T")[0],
     description: "", accountId: "", transactionType: "Deposit",
@@ -2158,16 +2189,23 @@ export default function Transactions() {
               </button>
             </div>
             <div className="p-6 overflow-y-auto">
+              {journalDetail.savingsWithdrawalId && journalDetailDisplayLines.length > (journalDetail.lines || []).length && (
+                <p className="mb-3 text-xs text-gray-500">
+                  Display pairs each credit with an equal portion of the debit. The saved journal and totals are unchanged.
+                </p>
+              )}
               <div className="overflow-x-auto border border-gray-100 rounded-lg">
                 <table className="w-full text-sm">
                   <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                     <tr><th className="px-4 py-3 text-left">Account</th><th className="px-4 py-3 text-left">Description</th><th className="px-4 py-3 text-right">Debit</th><th className="px-4 py-3 text-right">Credit</th></tr>
                   </thead>
                   <tbody>
-                    {(journalDetail.lines || []).map((line) => {
+                    {journalDetailDisplayLines.map((line) => {
                       const account = line.accountId && typeof line.accountId === "object" ? line.accountId : null;
                       return (
-                        <tr key={line._id} className="border-t border-gray-100">
+                        <tr
+                          key={line._displayKey || line._id}
+                          className={`border-t border-gray-100 ${line._displayPairIndex % 2 === 1 ? "bg-slate-50" : "bg-white"} ${line._displayPairSide === "credit" ? "border-b-2 border-b-gray-200" : ""}`}>
                           <td className="px-4 py-3 font-medium text-gray-800">{account?.accountName || "Account"}</td>
                           <td className="px-4 py-3 text-gray-600">{line.description || "-"}</td>
                           <td className="px-4 py-3 text-right font-mono text-gray-800">{Number(line.debit) ? formatCurrency(line.debit) : "-"}</td>
@@ -2179,8 +2217,8 @@ export default function Transactions() {
                   <tfoot className="bg-gray-50 border-t border-gray-200 font-semibold text-gray-800">
                     <tr>
                       <td colSpan={2} className="px-4 py-3 text-right">Total</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatCurrency((journalDetail.lines || []).reduce((sum, line) => sum + Number(line.debit || 0), 0))}</td>
-                      <td className="px-4 py-3 text-right font-mono">{formatCurrency((journalDetail.lines || []).reduce((sum, line) => sum + Number(line.credit || 0), 0))}</td>
+                      <td className="px-4 py-3 text-right font-mono">{formatCurrency(journalDetailDisplayLines.reduce((sum, line) => sum + Number(line.debit || 0), 0))}</td>
+                      <td className="px-4 py-3 text-right font-mono">{formatCurrency(journalDetailDisplayLines.reduce((sum, line) => sum + Number(line.credit || 0), 0))}</td>
                     </tr>
                   </tfoot>
                 </table>
