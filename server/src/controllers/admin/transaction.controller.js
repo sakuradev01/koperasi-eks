@@ -23,6 +23,21 @@ import {
 } from "../../utils/runningBalance.js";
 import { normalBalanceMovement } from "../../utils/accountingReportMath.js";
 
+const BANK_ACCOUNT_SUBMENUS = new Set(["Bank Accounts", "Cash and Bank"]);
+
+function isBankAccount(account) {
+  const masterName = account?.submenuId?.masterId?.masterName || "Assets";
+  const submenuName = account?.submenuId?.submenuName || "";
+  if (masterName !== "Assets" || !BANK_ACCOUNT_SUBMENUS.has(submenuName)) return false;
+  if (submenuName === "Bank Accounts") return true;
+
+  // The legacy COA combines cash and bank in one submenu. Exclude cash-ledger
+  // accounts there while keeping named bank accounts eligible for a balance.
+  return /\b(bank|bca|bni|bri|btn|cimb|bsi|mandiri|danamon|ocbc|jago|seabank)\b/i.test(
+    String(account?.accountName || ""),
+  );
+}
+
 async function calculateJournalEntryRunningBalances(journalRows = []) {
   const accountDetails = new Map();
   const visibleLines = journalRows.flatMap((row) => {
@@ -32,7 +47,7 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
     return lines.flatMap((line) => {
       const account = line.accountId;
       const accountId = String(account?._id || account || "");
-      if (!mongoose.Types.ObjectId.isValid(accountId)) return [];
+      if (!mongoose.Types.ObjectId.isValid(accountId) || !isBankAccount(account)) return [];
       const masterName = account?.submenuId?.masterId?.masterName || "Assets";
       accountDetails.set(accountId, {
         accountName: account?.accountName || "Account",
@@ -846,23 +861,26 @@ export const getTransactions = async (req, res) => {
         }
 
         const id = String(entry._id);
-        const visibleLines = displayAccountIds
+        const matchingLines = displayAccountIds
           ? lines.filter((line) => displayAccountIds.has(String(line.accountId?._id || line.accountId)))
-          : [null];
+          : lines;
+        const visibleLines = matchingLines.length > 0 || displayAccountIds ? matchingLines : [null];
         return visibleLines.flatMap((line) => {
-          const lineAmount = line ? Math.max(Number(line.debit) || 0, Number(line.credit) || 0) : amount;
+          const debit = Number(line?.debit) || 0;
+          const credit = Number(line?.credit) || 0;
+          const masterName = line?.accountId?.submenuId?.masterId?.masterName || "Assets";
+          const signedAmount = line ? normalBalanceMovement(masterName, debit, credit) : amount;
+          const lineAmount = line ? Math.abs(signedAmount) : amount;
           if (minimumAmount !== null && Number.isFinite(minimumAmount) && lineAmount < minimumAmount) return [];
           if (maximumAmount !== null && Number.isFinite(maximumAmount) && lineAmount > maximumAmount) return [];
           const lineId = line ? String(line._id) : "";
-          const debit = Number(line?.debit) || 0;
-          const credit = Number(line?.credit) || 0;
           return [{
             _id: line ? `journal:${id}:${lineId}` : `journal:${id}`,
             journalEntryId: id,
             journalLineId: lineId || null,
             savingsWithdrawalId: entry.savingsWithdrawalId ? String(entry.savingsWithdrawalId) : null,
             entryType: "journal_entry",
-            transactionType: line ? (debit > 0 ? "Deposit" : "Withdrawal") : "Journal Entry",
+            transactionType: line ? (signedAmount >= 0 ? "Deposit" : "Withdrawal") : "Journal Entry",
             transactionDate: entry.transactionDate,
             createdAt: entry.createdAt,
             description: line ? [entry.description, line.description].filter(Boolean).join(" · ") : entry.description,
