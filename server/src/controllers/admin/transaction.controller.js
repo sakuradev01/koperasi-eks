@@ -48,7 +48,7 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
   if (!accountIds.length) return new Map();
 
   const objectIds = accountIds.map((id) => new mongoose.Types.ObjectId(id));
-  const earliestTimestamp = cashLines.reduce((earliest, line) => {
+  const earliestTimestamp = visibleLines.reduce((earliest, line) => {
     const timestamp = new Date(line.transactionDate).getTime();
     return Number.isFinite(timestamp) ? Math.min(earliest, timestamp) : earliest;
   }, Number.POSITIVE_INFINITY);
