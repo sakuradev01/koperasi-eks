@@ -1004,11 +1004,32 @@ export const getTransactions = async (req, res) => {
       ? combinedRows
       : combinedRows.slice((page - 1) * limit, page * limit);
 
-    const pageJournalRows = data.filter((row) => row.entryType === "journal_entry" && !row.displayPairedJournal);
+    const pageJournalRows = data.filter((row) => row.entryType === "journal_entry" && (
+      !row.displayPairedJournal || isBankAccount(row.accountId)
+    ));
     const journalRunningBalanceMap = await calculateJournalEntryRunningBalances(pageJournalRows);
     if (pageJournalRows.length) {
       data = data.map((row) => {
-        if (row.entryType !== "journal_entry" || row.displayPairedJournal) return row;
+        if (row.entryType !== "journal_entry") return row;
+        if (row.displayPairedJournal) {
+          if (!isBankAccount(row.accountId)) {
+            return { ...row, runningBalance: null, runningBalanceByAccount: [] };
+          }
+
+          const accountId = String(row.accountId?._id || row.accountId || "");
+          const balance = journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null;
+          return {
+            ...row,
+            runningBalance: balance,
+            runningBalanceByAccount: [{
+              accountId,
+              accountName: row.accountId?.accountName || "Bank account",
+              accountCode: row.accountId?.accountCode || "",
+              currency: row.accountId?.currency || "Rp",
+              balance,
+            }],
+          };
+        }
         const visibleLines = (row.journalLines || []).filter((line) => (
           !row.journalLineId || String(line._id) === String(row.journalLineId)
         ));
