@@ -114,6 +114,9 @@ export default function JournalEntryForm() {
             }
             setLinkedClosure({
               bankAccountId,
+              grossAmount: Number(withdrawal.grossAmount || 0),
+              expectedNonBankCredit: Number(withdrawal.penaltyAmount || 0) + Number(withdrawal.otherDeductionAmount || 0),
+              expectedBankCredit: Number(withdrawal.netAmount || 0) + Number(withdrawal.bankFeeAmount || 0),
             });
           }
           setForm({
@@ -138,6 +141,25 @@ export default function JournalEntryForm() {
     credit: sum.credit + cents(line.creditDisplay),
   }), { debit: 0, credit: 0 }), [form.lines]);
 
+  const closureValidationMessage = useMemo(() => {
+    if (!linkedClosure) return "";
+    const bankLines = form.lines.filter((line) => line.accountId === linkedClosure.bankAccountId);
+    if (bankLines.length !== 1) return "Pertahankan satu baris akun bank sumber.";
+    if (totals.debit !== cents(linkedClosure.grossAmount) || totals.credit !== cents(linkedClosure.grossAmount)) {
+      return "Total Debit dan Kredit harus tetap sama dengan saldo bruto penutupan.";
+    }
+    if (cents(bankLines[0].debitDisplay) !== 0 || cents(bankLines[0].creditDisplay) !== cents(linkedClosure.expectedBankCredit)) {
+      return "Nominal kredit bank harus tetap sama dengan bukti transfer.";
+    }
+    const nonBankCredit = form.lines
+      .filter((line) => line.accountId !== linkedClosure.bankAccountId)
+      .reduce((sum, line) => sum + cents(line.creditDisplay), 0);
+    if (nonBankCredit !== cents(linkedClosure.expectedNonBankCredit)) {
+      return "Total kredit selain bank harus tetap sama dengan penalti dan potongan lainnya.";
+    }
+    return "";
+  }, [form.lines, linkedClosure, totals]);
+
   const accountOptions = useMemo(() => accounts
     .filter((account) => account.id != null)
     .map((account) => ({
@@ -155,7 +177,8 @@ export default function JournalEntryForm() {
       return line.accountId && ((debit > 0) !== (credit > 0));
     })
     && totals.debit > 0
-    && totals.debit === totals.credit, [form, totals]);
+    && totals.debit === totals.credit
+    && !closureValidationMessage, [closureValidationMessage, form, totals]);
 
   const changeLine = useCallback((index, key, value) => {
     setForm((previous) => ({
@@ -176,16 +199,12 @@ export default function JournalEntryForm() {
     }));
   };
 
-  const addLine = () => {
-    if (linkedClosure) return;
-    setForm((previous) => ({ ...previous, lines: [...previous.lines, newLine()] }));
-  };
-  const removeLine = (index) => {
-    if (linkedClosure) return;
-    setForm((previous) => previous.lines.length <= 2
-      ? previous
-      : { ...previous, lines: previous.lines.filter((_, lineIndex) => lineIndex !== index) });
-  };
+  const addLine = () => setForm((previous) => ({ ...previous, lines: [...previous.lines, newLine()] }));
+  const removeLine = (index) => setForm((previous) => {
+    const line = previous.lines[index];
+    if (previous.lines.length <= 2 || (linkedClosure && line?.accountId === linkedClosure.bankAccountId)) return previous;
+    return { ...previous, lines: previous.lines.filter((_, lineIndex) => lineIndex !== index) };
+  });
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -259,7 +278,7 @@ export default function JournalEntryForm() {
       <form className="journal-entry-card" onSubmit={handleSubmit}>
         {linkedClosure && (
           <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            Jurnal penutupan ini sudah dibayar. Akun COA selain bank, deskripsi, dan catatan dapat diedit. Tanggal serta nominal dikunci agar tetap sesuai dengan bukti transfer.
+            Jurnal penutupan ini sudah dibayar. Tambah baris untuk memisahkan akun pokok dan bunga, lalu sesuaikan debit/kreditnya. Tanggal dan kredit bank tetap mengikuti bukti transfer; total jurnal harus tetap sama dengan saldo bruto.
           </div>
         )}
         <div className="journal-entry-header-fields">
@@ -279,38 +298,42 @@ export default function JournalEntryForm() {
               <tr><th>Account</th><th>Description</th><th>Debit (Rp)</th><th>Credit (Rp)</th><th aria-label="Actions" /></tr>
             </thead>
             <tbody>
-              {form.lines.map((line, index) => (
-                <tr key={line._id || `new-${index}`}>
-                  <td>
-                    <SearchableDropdown
-                      value={line.accountId}
-                      onChange={(value) => changeLine(index, "accountId", value)}
-                      options={accountOptions}
-                      placeholder="Select account"
-                      ariaLabel={`Search account for line ${index + 1}`}
-                      searchPlaceholder="Search account code, name, or group..."
-                      className="journal-entry-account-picker"
-                      portal
-                      disabled={Boolean(linkedClosure?.bankAccountId && line.accountId === linkedClosure.bankAccountId)}
-                    />
-                  </td>
-                  <td><input value={line.description} maxLength={255} onChange={(event) => changeLine(index, "description", event.target.value)} placeholder="Optional" /></td>
-                  <td><input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateAmount(index, "debit", event.target.value)} placeholder="0" readOnly={Boolean(linkedClosure)} /></td>
-                  <td><input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateAmount(index, "credit", event.target.value)} placeholder="0" readOnly={Boolean(linkedClosure)} /></td>
-                  <td><button type="button" className="journal-entry-remove" onClick={() => removeLine(index)} disabled={Boolean(linkedClosure) || form.lines.length <= 2} aria-label={`Remove line ${index + 1}`}>×</button></td>
-                </tr>
-              ))}
+              {form.lines.map((line, index) => {
+                const isLockedBankLine = Boolean(linkedClosure?.bankAccountId && line.accountId === linkedClosure.bankAccountId);
+                return (
+                  <tr key={line._id || `new-${index}`}>
+                    <td>
+                      <SearchableDropdown
+                        value={line.accountId}
+                        onChange={(value) => changeLine(index, "accountId", value)}
+                        options={accountOptions}
+                        placeholder="Select account"
+                        ariaLabel={`Search account for line ${index + 1}`}
+                        searchPlaceholder="Search account code, name, or group..."
+                        className="journal-entry-account-picker"
+                        portal
+                        disabled={isLockedBankLine}
+                      />
+                    </td>
+                    <td><input value={line.description} maxLength={255} onChange={(event) => changeLine(index, "description", event.target.value)} placeholder="Optional" /></td>
+                    <td><input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateAmount(index, "debit", event.target.value)} placeholder="0" readOnly={isLockedBankLine} /></td>
+                    <td><input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateAmount(index, "credit", event.target.value)} placeholder="0" readOnly={isLockedBankLine} /></td>
+                    <td><button type="button" className="journal-entry-remove" onClick={() => removeLine(index)} disabled={form.lines.length <= 2 || isLockedBankLine} aria-label={`Remove line ${index + 1}`}>×</button></td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
 
-        {!linkedClosure && <button type="button" className="journal-entry-add-line" onClick={addLine}>＋ Add line</button>}
+        <button type="button" className="journal-entry-add-line" onClick={addLine}>＋ Add line</button>
 
         <div className={`journal-entry-totals ${valid ? "is-balanced" : "is-unbalanced"}`}>
           <div><span>Total Debit</span><strong>Rp {formatAmount(totals.debit / 100) || "0"}</strong></div>
           <div><span>Total Credit</span><strong>Rp {formatAmount(totals.credit / 100) || "0"}</strong></div>
           <div><span>Difference</span><strong>Rp {formatAmount(Math.abs(totals.debit - totals.credit) / 100) || "0"}</strong></div>
           <span className="journal-entry-balance-status">{valid ? "Balanced" : "Not balanced"}</span>
+          {closureValidationMessage && <p className="text-sm font-semibold text-amber-900 sm:col-span-3">{closureValidationMessage}</p>}
         </div>
 
         <label className="journal-entry-notes">

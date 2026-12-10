@@ -234,7 +234,7 @@ export async function getJournalEntry(id) {
   const withdrawalId = idOf(entry.savingsWithdrawalId);
   if (!withdrawalId) return entry;
   const withdrawal = await SavingsWithdrawal.findById(withdrawalId)
-    .select("source status expenseId")
+    .select("source status expenseId grossAmount penaltyAmount otherDeductionAmount bankFeeAmount netAmount")
     .populate({ path: "expenseId", select: "accountId" })
     .lean();
   entry.savingsWithdrawalId = withdrawal || { _id: withdrawalId, source: "missing" };
@@ -261,20 +261,6 @@ async function assertPaidSavingsWithdrawalEditIsSafe(entry, nextData) {
 
   if (new Date(nextData.transactionDate).getTime() !== new Date(entry.transactionDate).getTime()) {
     throw new JournalEntryError("Tanggal jurnal penutupan mengikuti tanggal transfer dan tidak dapat diubah.", 409);
-  }
-
-  const previousLinesById = new Map(entry.lines.map((line) => [idOf(line._id), line]));
-  if (nextData.lines.length !== previousLinesById.size) {
-    throw new JournalEntryError("Jumlah baris jurnal penutupan yang sudah dibayar tidak dapat diubah.", 409);
-  }
-
-  for (const line of nextData.lines) {
-    const previousLine = previousLinesById.get(idOf(line._id));
-    if (!previousLine
-      || toCents(line.debit, "Debit") !== toCents(previousLine.debit, "Debit")
-      || toCents(line.credit, "Kredit") !== toCents(previousLine.credit, "Kredit")) {
-      throw new JournalEntryError("Nominal jurnal penutupan yang sudah dibayar tidak dapat diubah.", 409);
-    }
   }
 
   const bankAccountId = idOf(expense.accountId);
