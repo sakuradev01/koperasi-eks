@@ -52,6 +52,8 @@ const savingsWithdrawalSchema = new mongoose.Schema(
     withdrawalType: { type: String, enum: ["early", "completed", "admin_legacy"], required: true },
     penaltyRate: { type: Number, default: 0, min: 0, max: 1 },
     penaltyAmount: { type: Number, default: 0, min: 0 },
+    otherDeductionAmount: { type: Number, default: 0, min: 0 },
+    otherDeductionNote: { type: String, trim: true, default: "", maxlength: 500 },
     bankFeeAmount: { type: Number, default: 0, min: 0 },
     netAmount: { type: Number, required: true, min: 0 },
     bankFeeConfirmedAt: { type: Date, default: null },

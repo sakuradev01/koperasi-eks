@@ -15,7 +15,7 @@ function moneyToCents(value, label) {
   return Math.round((amount + Number.EPSILON) * 100);
 }
 
-function normalizeJournalLines(lines, { grossAmount, penaltyAmount, bankAccountId }) {
+function normalizeJournalLines(lines, { grossAmount, penaltyAmount, otherDeductionAmount, bankAccountId }) {
   if (!Array.isArray(lines) || lines.length < 2) {
     throw new SavingsWithdrawalError("Jurnal penutupan harus memiliki minimal dua baris.", 422, "JOURNAL_LINES_REQUIRED");
   }
@@ -46,7 +46,8 @@ function normalizeJournalLines(lines, { grossAmount, penaltyAmount, bankAccountI
 
   const expectedGross = moneyToCents(grossAmount, "Saldo bruto");
   const expectedPenalty = moneyToCents(penaltyAmount, "Penalti");
-  const expectedBankCredit = expectedGross - expectedPenalty;
+  const expectedOtherDeduction = moneyToCents(otherDeductionAmount, "Potongan lainnya");
+  const expectedBankCredit = expectedGross - expectedPenalty - expectedOtherDeduction;
   const bankLines = normalized.filter((line) => line.accountId === bankAccountId);
   const nonBankCredit = normalized
     .filter((line) => line.accountId !== bankAccountId)
@@ -60,8 +61,8 @@ function normalizeJournalLines(lines, { grossAmount, penaltyAmount, bankAccountI
   if (bankLines.length !== 1 || bankLines[0].debitCents !== 0 || bankLines[0].creditCents !== expectedBankCredit) {
     throw new SavingsWithdrawalError("Akun sumber wajib dikredit sebesar jumlah transfer bersih ditambah biaya bank.", 422, "JOURNAL_BANK_CREDIT_MISMATCH");
   }
-  if (nonBankCredit !== expectedPenalty) {
-    throw new SavingsWithdrawalError("Total kredit selain akun bank harus sama dengan penalti yang dipotong.", 422, "JOURNAL_PENALTY_CREDIT_MISMATCH");
+  if (nonBankCredit !== expectedPenalty + expectedOtherDeduction) {
+    throw new SavingsWithdrawalError("Total kredit selain akun bank harus sama dengan penalti dan potongan lainnya.", 422, "JOURNAL_NON_BANK_CREDIT_MISMATCH");
   }
 
   return normalized.map(({ debitCents, creditCents, ...line }) => line);
@@ -97,8 +98,16 @@ export function createRecordLegacySavingsWithdrawal({
       const grossAmount = normalizeMoney(input.grossAmount);
       const penaltyAmount = normalizeMoney(input.penaltyAmount);
       const bankFeeAmount = normalizeMoney(input.bankFeeAmount);
+      const otherDeductionAmount = normalizeMoney(input.otherDeductionAmount);
+      const otherDeductionNote = normalizeText(input.otherDeductionNote);
       if (!accountId || !paidBy || paidBy.length < 3 || !proofFile) {
         throw new SavingsWithdrawalError("Akun pembayaran, nama pengirim, dan bukti transfer wajib diisi.", 422, "LEGACY_PAYMENT_DETAILS_REQUIRED");
+      }
+      if (otherDeductionAmount > 0 && !otherDeductionNote) {
+        throw new SavingsWithdrawalError("Tambahkan catatan untuk menjelaskan potongan lainnya kepada siswa.", 422, "OTHER_DEDUCTION_NOTE_REQUIRED");
+      }
+      if (otherDeductionNote.length > 500) {
+        throw new SavingsWithdrawalError("Catatan potongan lainnya maksimal 500 karakter.", 422, "OTHER_DEDUCTION_NOTE_TOO_LONG");
       }
 
       const savings = await savingsRepository.findForMember(member._id);
@@ -108,13 +117,14 @@ export function createRecordLegacySavingsWithdrawal({
         savings,
       });
       const resolvedGross = grossAmount || scheduleSnapshot.grossBalance;
-      if (resolvedGross <= 0 || penaltyAmount + bankFeeAmount >= resolvedGross) {
+      if (resolvedGross <= 0 || penaltyAmount + bankFeeAmount + otherDeductionAmount >= resolvedGross) {
         throw new SavingsWithdrawalError("Nominal saldo/biaya pencairan tidak valid.", 422, "INVALID_LEGACY_PAYOUT");
       }
-      const netAmount = resolvedGross - penaltyAmount - bankFeeAmount;
+      const netAmount = resolvedGross - penaltyAmount - bankFeeAmount - otherDeductionAmount;
       const lines = normalizeJournalLines(input.journalLines, {
         grossAmount: resolvedGross,
         penaltyAmount,
+        otherDeductionAmount,
         bankAccountId: accountId,
       });
       await expenseRepository.assertSourceCashBankAccount(accountId);
@@ -143,6 +153,8 @@ export function createRecordLegacySavingsWithdrawal({
           withdrawalType: "admin_legacy",
           penaltyRate: resolvedGross ? penaltyAmount / resolvedGross : 0,
           penaltyAmount,
+          otherDeductionAmount,
+          otherDeductionNote,
           bankFeeAmount,
           netAmount,
           bankFeeConfirmedAt: now,
@@ -175,7 +187,7 @@ export function createRecordLegacySavingsWithdrawal({
           dateEnd: transferDate,
           seller: normalizeText(input.destinationAccountHolder || member.accountHolderName || member.name),
           amount: netAmount,
-          description: `Pencatatan pencairan tabungan lama. Bruto Rp${resolvedGross}; penalti Rp${penaltyAmount}; biaya antarbank Rp${bankFeeAmount}. Alasan: ${reason}`,
+          description: `Pencatatan pencairan tabungan lama. Bruto Rp${resolvedGross}; penalti Rp${penaltyAmount}; potongan lainnya Rp${otherDeductionAmount}; biaya antarbank Rp${bankFeeAmount}.${otherDeductionNote ? ` Catatan potongan: ${otherDeductionNote}.` : ""} Alasan: ${reason}`,
           accountId,
           status: "paid",
           expenseSource: "savings_withdrawal",
@@ -216,6 +228,8 @@ export function createRecordLegacySavingsWithdrawal({
               `Anggota: ${member.name} (${member.uuid})`,
               `Saldo bruto: Rp ${resolvedGross}`,
               `Penalti: Rp ${penaltyAmount}`,
+              `Potongan lainnya: Rp ${otherDeductionAmount}`,
+              ...(otherDeductionNote ? [`Catatan potongan lainnya: ${otherDeductionNote}`] : []),
               `Biaya antarbank: Rp ${bankFeeAmount}`,
               `Diterima anggota: Rp ${netAmount}`,
               `Rekening tujuan: ${request.bankNameSnapshot} · ${request.accountNumberSnapshot} · a.n. ${request.accountHolderSnapshot}`,

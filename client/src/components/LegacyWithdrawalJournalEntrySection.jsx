@@ -27,13 +27,16 @@ function formatAmount(value) {
   return value > 0 ? Number(value).toLocaleString("id-ID", { maximumFractionDigits: 2 }) : "";
 }
 
-function createDefaultLines({ sourceAccountId, grossAmount, penaltyAmount, bankCreditAmount }) {
+function createDefaultLines({ sourceAccountId, grossAmount, penaltyAmount, otherDeductionAmount, otherDeductionNote, bankCreditAmount }) {
   const lines = [
     { kind: "gross", accountId: "", description: "Pencairan saldo simpanan", debitDisplay: formatAmount(grossAmount), creditDisplay: "" },
     { kind: "bank", accountId: sourceAccountId, description: "Transfer bersih dan biaya bank", debitDisplay: "", creditDisplay: formatAmount(bankCreditAmount) },
   ];
   if (penaltyAmount > 0) {
     lines.push({ kind: "penalty", accountId: "", description: "Penalti penarikan", debitDisplay: "", creditDisplay: formatAmount(penaltyAmount) });
+  }
+  if (otherDeductionAmount > 0) {
+    lines.push({ kind: "otherDeduction", accountId: "", description: otherDeductionNote || "Potongan lainnya", debitDisplay: "", creditDisplay: formatAmount(otherDeductionAmount) });
   }
   return lines;
 }
@@ -42,6 +45,7 @@ function getKindLabel(kind) {
   if (kind === "gross") return "Pencairan bruto";
   if (kind === "bank") return "Akun sumber · Kredit";
   if (kind === "penalty") return "Penalti · Kredit";
+  if (kind === "otherDeduction") return "Potongan lainnya · Kredit";
   return "Baris jurnal tambahan";
 }
 
@@ -52,6 +56,8 @@ export default function LegacyWithdrawalJournalEntrySection({
   grossAmount,
   penaltyAmount,
   bankFeeAmount,
+  otherDeductionAmount,
+  otherDeductionNote,
   netAmount,
   onChange,
 }) {
@@ -59,6 +65,7 @@ export default function LegacyWithdrawalJournalEntrySection({
   const [nextCustomId, setNextCustomId] = useState(1);
   const gross = Number(grossAmount || 0);
   const penalty = Number(penaltyAmount || 0);
+  const otherDeduction = Number(otherDeductionAmount || 0);
   const fee = Number(bankFeeAmount || 0);
   const bankCreditAmount = Math.max(0, Number(netAmount || 0) + fee);
   const accountOptions = useMemo(() => accounts.map((account) => ({
@@ -73,6 +80,8 @@ export default function LegacyWithdrawalJournalEntrySection({
         sourceAccountId,
         grossAmount: gross,
         penaltyAmount: penalty,
+        otherDeductionAmount: otherDeduction,
+        otherDeductionNote,
         bankCreditAmount,
       });
 
@@ -84,6 +93,11 @@ export default function LegacyWithdrawalJournalEntrySection({
           creditDisplay: formatAmount(bankCreditAmount),
         };
         if (line.kind === "penalty") return { ...line, creditDisplay: formatAmount(penalty) };
+        if (line.kind === "otherDeduction") return {
+          ...line,
+          description: otherDeductionNote.trim() || "Potongan lainnya",
+          creditDisplay: formatAmount(otherDeduction),
+        };
         return line;
       });
 
@@ -91,9 +105,13 @@ export default function LegacyWithdrawalJournalEntrySection({
         next = [...next, { kind: "penalty", accountId: "", description: "Penalti penarikan", debitDisplay: "", creditDisplay: formatAmount(penalty) }];
       }
       if (penalty <= 0) next = next.filter((line) => line.kind !== "penalty");
+      if (otherDeduction > 0 && !next.some((line) => line.kind === "otherDeduction")) {
+        next = [...next, { kind: "otherDeduction", accountId: "", description: otherDeductionNote.trim() || "Potongan lainnya", debitDisplay: "", creditDisplay: formatAmount(otherDeduction) }];
+      }
+      if (otherDeduction <= 0) next = next.filter((line) => line.kind !== "otherDeduction");
       return next;
     });
-  }, [sourceAccountId, gross, penalty, bankCreditAmount]);
+  }, [sourceAccountId, gross, penalty, otherDeduction, otherDeductionNote, bankCreditAmount]);
 
   const totals = useMemo(() => lines.reduce((sum, line) => ({
     debit: sum.debit + parseAmount(line.debitDisplay),
@@ -124,7 +142,7 @@ export default function LegacyWithdrawalJournalEntrySection({
       && bankLines.length === 1
       && bankLines[0].debit === 0
       && Math.round(bankLines[0].credit * 100) === Math.round(bankCreditAmount * 100)
-      && Math.round(otherCredits * 100) === Math.round(penalty * 100);
+      && Math.round(otherCredits * 100) === Math.round((penalty + otherDeduction) * 100);
 
     if (!complete) return { balanced: false, message: "Pilih akun dan isi satu sisi debit atau kredit pada setiap baris." };
     if (Math.round(totals.debit * 100) !== Math.round(totals.credit * 100)) return { balanced: false, message: "Total debit dan kredit belum seimbang." };
@@ -132,9 +150,9 @@ export default function LegacyWithdrawalJournalEntrySection({
     if (bankLines.length !== 1 || bankLines[0].debit > 0 || Math.round((bankLines[0]?.credit || 0) * 100) !== Math.round(bankCreditAmount * 100)) {
       return { balanced: false, message: "Akun sumber harus berada di sisi Kredit sebesar transfer bersih ditambah biaya bank." };
     }
-    if (Math.round(otherCredits * 100) !== Math.round(penalty * 100)) return { balanced: false, message: "Kredit selain akun bank harus sama dengan penalti." };
+    if (Math.round(otherCredits * 100) !== Math.round((penalty + otherDeduction) * 100)) return { balanced: false, message: "Kredit selain akun bank harus sama dengan penalti dan potongan lainnya." };
     return { balanced, message: balanced ? "Jurnal seimbang dan akun bank mengurangi saldo." : "Periksa kembali baris jurnal." };
-  }, [bankCreditAmount, gross, journalLines, lines, penalty, sourceAccountId, totals]);
+  }, [bankCreditAmount, gross, journalLines, lines, otherDeduction, penalty, sourceAccountId, totals]);
 
   useEffect(() => {
     onChange(journalLines, validation.balanced);
@@ -188,9 +206,10 @@ export default function LegacyWithdrawalJournalEntrySection({
                 />
                 <input value={line.description} maxLength={255} onChange={(event) => updateLine(index, "description", event.target.value)} placeholder="Deskripsi (opsional)" className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
                 <input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateLine(index, "debitDisplay", event.target.value)} placeholder="Debit (Rp)" disabled={line.kind === "bank" || line.kind === "penalty"} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm disabled:bg-slate-100 disabled:text-slate-500" />
-                <input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateLine(index, "creditDisplay", event.target.value)} placeholder="Kredit (Rp)" disabled={line.kind === "gross"} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm disabled:bg-slate-100 disabled:text-slate-500" />
+                <input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateLine(index, "creditDisplay", event.target.value)} placeholder="Kredit (Rp)" disabled={["gross", "otherDeduction"].includes(line.kind)} className="min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-right text-sm disabled:bg-slate-100 disabled:text-slate-500" />
               </div>
               {isBankLine ? <p className="mt-1 text-xs text-slate-500">Akun ini mengikuti pilihan akun sumber pada bagian Data Transfer.</p> : null}
+              {line.kind === "otherDeduction" ? <p className="mt-1 text-xs text-slate-500">Pilih akun COA yang menerima potongan ini, misalnya piutang Dana Talangan.</p> : null}
             </div>
           );
         })}

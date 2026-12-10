@@ -20,6 +20,8 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
   const [grossAmount, setGrossAmount] = useState(String(defaultGross));
   const [penaltyAmount, setPenaltyAmount] = useState(String(paidPeriodCount < 36 ? Math.round(defaultGross * 0.06) : 0));
   const [bankFeeAmount, setBankFeeAmount] = useState("0");
+  const [otherDeductionAmount, setOtherDeductionAmount] = useState("0");
+  const [otherDeductionNote, setOtherDeductionNote] = useState("");
   const [accountId, setAccountId] = useState("");
   const [paidBy, setPaidBy] = useState("");
   const [transferDate, setTransferDate] = useState(new Date().toISOString().slice(0, 10));
@@ -44,7 +46,7 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const netAmount = Math.max(0, Number(grossAmount || 0) - Number(penaltyAmount || 0) - Number(bankFeeAmount || 0));
+  const netAmount = Math.max(0, Number(grossAmount || 0) - Number(penaltyAmount || 0) - Number(bankFeeAmount || 0) - Number(otherDeductionAmount || 0));
   const handleJournalChange = useCallback((nextLines, isBalanced) => {
     setJournalLines(nextLines);
     setJournalBalanced(isBalanced);
@@ -74,17 +76,23 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
       setError("Akun sumber, nama pengirim, tanggal, dan bukti transfer wajib dilengkapi.");
       return;
     }
+    if (Number(otherDeductionAmount || 0) > 0 && !otherDeductionNote.trim()) {
+      setError("Catatan potongan lainnya wajib diisi agar siswa mengetahui alasan potongannya.");
+      return;
+    }
     if (!journalBalanced) {
       setError("Lengkapi Jurnal Umum. Total debit/kredit harus sama dengan bruto dan akun sumber wajib dikredit.");
       return;
     }
     const bankCreditAmount = Math.round(netAmount + Number(bankFeeAmount || 0));
-    if (!window.confirm(`Catat penutupan tabungan lama ${member.name}? Transfer bersih Rp ${Math.round(netAmount).toLocaleString("id-ID")}; akun bank dikredit Rp ${bankCreditAmount.toLocaleString("id-ID")}; jurnal tampil di Transaksi.`)) return;
+    if (!window.confirm(`Catat penutupan tabungan lama ${member.name}? Potongan lainnya Rp ${Math.round(Number(otherDeductionAmount || 0)).toLocaleString("id-ID")}; transfer bersih Rp ${Math.round(netAmount).toLocaleString("id-ID")}; akun bank dikredit Rp ${bankCreditAmount.toLocaleString("id-ID")}; jurnal tampil di Transaksi.`)) return;
 
     const form = new FormData();
     form.append("grossAmount", String(Math.round(Number(grossAmount || 0))));
     form.append("penaltyAmount", String(Math.round(Number(penaltyAmount || 0))));
     form.append("bankFeeAmount", String(Math.round(Number(bankFeeAmount || 0))));
+    form.append("otherDeductionAmount", String(Math.round(Number(otherDeductionAmount || 0))));
+    form.append("otherDeductionNote", otherDeductionNote.trim());
     form.append("accountId", accountId);
     form.append("paidBy", paidBy.trim());
     form.append("transferDate", transferDate);
@@ -123,12 +131,14 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
         <form onSubmit={submit} className="overflow-y-auto p-5 sm:p-6">
           {error ? <div role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{error}</div> : null}
           <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50 p-4">
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               <div><p className="text-xs text-blue-700">Periode lunas</p><p className="font-semibold text-blue-950">{paidPeriodCount} periode</p></div>
               <label htmlFor="legacyGross" className="text-xs text-blue-700">Total tabungan bruto<input id="legacyGross" type="number" min="1" value={grossAmount} onChange={(event) => setGrossAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-base font-semibold text-slate-900" required /></label>
               <label className="text-xs text-blue-700">Penalti<input type="number" min="0" value={penaltyAmount} onChange={(event) => setPenaltyAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-base font-semibold text-slate-900" /></label>
               <label className="text-xs text-blue-700">Biaya antarbank<input type="number" min="0" value={bankFeeAmount} onChange={(event) => setBankFeeAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-base font-semibold text-slate-900" /></label>
+                <label className="text-xs text-blue-700">Potongan Lainnya<input type="number" min="0" value={otherDeductionAmount} onChange={(event) => setOtherDeductionAmount(event.target.value)} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-base font-semibold text-slate-900" /></label>
             </div>
+              <label className="mt-3 block text-xs font-medium text-blue-800">Catatan potongan lainnya <span className="font-normal">(akan terlihat oleh siswa{Number(otherDeductionAmount || 0) > 0 ? "; wajib jika ada potongan" : ""})</span><textarea value={otherDeductionNote} onChange={(event) => setOtherDeductionNote(event.target.value)} rows={2} maxLength={500} required={Number(otherDeductionAmount || 0) > 0} className="mt-1 w-full rounded-lg border border-blue-200 bg-white px-3 py-2 text-sm text-slate-900" placeholder="Contoh: pelunasan tagihan Dana Talangan" /></label>
             <p className="mt-2 text-xs text-blue-800">Default penalti 6% berlaku sebelum 36 periode. Jika total bruto diubah, cek kembali nominal penalti sebelum menyimpan.</p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-blue-200 pt-3">
               <p className="text-sm font-medium text-blue-900">Jumlah bersih yang ditransfer</p>
@@ -184,6 +194,8 @@ export default function SavingsWithdrawalLegacyModal({ member, savings, paidPeri
             grossAmount={grossAmount}
             penaltyAmount={penaltyAmount}
             bankFeeAmount={bankFeeAmount}
+            otherDeductionAmount={otherDeductionAmount}
+            otherDeductionNote={otherDeductionNote}
             netAmount={netAmount}
             onChange={handleJournalChange}
           />
