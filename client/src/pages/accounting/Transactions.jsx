@@ -1764,7 +1764,7 @@ export default function Transactions() {
                                 {isJournalEntry ? (
                                   <>
                                     <button onClick={() => openJournalEntry(txn.journalEntryId)} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">View</button>
-                                    {canEditJournalEntry && !txn.savingsWithdrawalId && <button onClick={() => { setOpenRowDropdown(null); navigate(`/accounting/journal-entry/${txn.journalEntryId}/edit`); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>}
+                                    {canEditJournalEntry && <button onClick={() => { setOpenRowDropdown(null); navigate(`/accounting/journal-entry/${txn.journalEntryId}/edit`); }} className="w-full text-left px-4 py-2 text-sm text-gray-700 hover:bg-gray-50">Edit</button>}
                                     {canDeleteJournalEntry && !txn.savingsWithdrawalId && <>
                                       <div className="border-t border-gray-100 my-1" />
                                       <button onClick={() => handleDeleteJournalEntry(txn.journalEntryId)}
@@ -2239,7 +2239,7 @@ export default function Transactions() {
             </div>
             <div className="px-6 py-4 border-t border-gray-100 flex justify-end gap-3">
               <button type="button" onClick={() => setJournalDetail(null)} className="px-5 py-2.5 text-sm font-medium text-gray-600 border border-gray-300 rounded-full hover:bg-gray-50">Close</button>
-              {canEditJournalEntry && !journalDetail.savingsWithdrawalId && <button type="button" onClick={() => { const entryId = journalDetail._id; setJournalDetail(null); navigate(`/accounting/journal-entry/${entryId}/edit`); }} className="px-5 py-2.5 text-sm font-medium text-white bg-pink-600 rounded-full hover:bg-pink-700">Edit entry</button>}
+              {canEditJournalEntry && <button type="button" onClick={() => { const entryId = journalDetail._id; setJournalDetail(null); navigate(`/accounting/journal-entry/${entryId}/edit`); }} className="px-5 py-2.5 text-sm font-medium text-white bg-pink-600 rounded-full hover:bg-pink-700">Edit entry</button>}
             </div>
           </div>
         </div>

@@ -50,6 +50,7 @@
 .journal-entry-totals.is-unbalanced .journal-entry-balance-status { color: #c2410c; }
 .journal-entry-notes { margin-bottom: 20px; }
 .journal-entry-notes textarea { resize: vertical; }
+.journal-entry-lines input:read-only { background: #f1f5f9; color: #64748b; cursor: not-allowed; }
 .journal-entry-secondary, .journal-entry-primary { border-radius: 9px; padding: 10px 16px; font-weight: 700; cursor: pointer; }
 .journal-entry-secondary { background: #fff; color: #334155; border: 1px solid #cbd5e1; }
 .journal-entry-primary { background: #2563eb; color: #fff; border: 1px solid #2563eb; }

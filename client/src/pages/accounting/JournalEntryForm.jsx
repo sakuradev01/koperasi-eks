@@ -76,6 +76,7 @@ export default function JournalEntryForm() {
   const [saving, setSaving] = useState(false);
   const [accounts, setAccounts] = useState([]);
   const [editBlockedMessage, setEditBlockedMessage] = useState("");
+  const [linkedClosure, setLinkedClosure] = useState(null);
   const [form, setForm] = useState({
     transactionDate: new Date().toISOString().slice(0, 10),
     description: "",
@@ -91,6 +92,7 @@ export default function JournalEntryForm() {
         return;
       }
       setEditBlockedMessage("");
+      setLinkedClosure(null);
       setLoading(true);
       try {
         const [categoryResponse, entryResponse] = await Promise.all([
@@ -103,8 +105,16 @@ export default function JournalEntryForm() {
           if (!entryResponse?.success || !entryResponse.data) throw new Error("Journal entry not found.");
           const entry = entryResponse.data;
           if (entry.savingsWithdrawalId) {
-            setEditBlockedMessage("Jurnal penutupan tabungan ini terhubung dengan bukti pembayaran dan saat ini dikunci dari penyuntingan.");
-            return;
+            const withdrawal = typeof entry.savingsWithdrawalId === "object" ? entry.savingsWithdrawalId : null;
+            const expense = withdrawal?.expenseId && typeof withdrawal.expenseId === "object" ? withdrawal.expenseId : null;
+            const bankAccountId = String(expense?.accountId?._id || expense?.accountId || "");
+            if (withdrawal?.source !== "admin_legacy" || withdrawal?.status !== "paid" || !bankAccountId) {
+              setEditBlockedMessage("Data penutupan atau akun bank sumber tidak lengkap. Hubungi Finance sebelum mengubah jurnal ini.");
+              return;
+            }
+            setLinkedClosure({
+              bankAccountId,
+            });
           }
           setForm({
             transactionDate: new Date(entry.transactionDate).toISOString().slice(0, 10),
@@ -166,10 +176,16 @@ export default function JournalEntryForm() {
     }));
   };
 
-  const addLine = () => setForm((previous) => ({ ...previous, lines: [...previous.lines, newLine()] }));
-  const removeLine = (index) => setForm((previous) => previous.lines.length <= 2
-    ? previous
-    : { ...previous, lines: previous.lines.filter((_, lineIndex) => lineIndex !== index) });
+  const addLine = () => {
+    if (linkedClosure) return;
+    setForm((previous) => ({ ...previous, lines: [...previous.lines, newLine()] }));
+  };
+  const removeLine = (index) => {
+    if (linkedClosure) return;
+    setForm((previous) => previous.lines.length <= 2
+      ? previous
+      : { ...previous, lines: previous.lines.filter((_, lineIndex) => lineIndex !== index) });
+  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -241,10 +257,15 @@ export default function JournalEntryForm() {
       </div>
 
       <form className="journal-entry-card" onSubmit={handleSubmit}>
+        {linkedClosure && (
+          <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Jurnal penutupan ini sudah dibayar. Akun COA selain bank, deskripsi, dan catatan dapat diedit. Tanggal serta nominal dikunci agar tetap sesuai dengan bukti transfer.
+          </div>
+        )}
         <div className="journal-entry-header-fields">
           <label>
             Date
-            <input type="date" value={form.transactionDate} onChange={(event) => setForm({ ...form, transactionDate: event.target.value })} required />
+            <input type="date" value={form.transactionDate} onChange={(event) => setForm({ ...form, transactionDate: event.target.value })} required disabled={Boolean(linkedClosure)} />
           </label>
           <label>
             Description
@@ -270,19 +291,20 @@ export default function JournalEntryForm() {
                       searchPlaceholder="Search account code, name, or group..."
                       className="journal-entry-account-picker"
                       portal
+                      disabled={Boolean(linkedClosure?.bankAccountId && line.accountId === linkedClosure.bankAccountId)}
                     />
                   </td>
                   <td><input value={line.description} maxLength={255} onChange={(event) => changeLine(index, "description", event.target.value)} placeholder="Optional" /></td>
-                  <td><input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateAmount(index, "debit", event.target.value)} placeholder="0" /></td>
-                  <td><input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateAmount(index, "credit", event.target.value)} placeholder="0" /></td>
-                  <td><button type="button" className="journal-entry-remove" onClick={() => removeLine(index)} disabled={form.lines.length <= 2} aria-label={`Remove line ${index + 1}`}>×</button></td>
+                  <td><input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateAmount(index, "debit", event.target.value)} placeholder="0" readOnly={Boolean(linkedClosure)} /></td>
+                  <td><input inputMode="decimal" value={line.creditDisplay} onChange={(event) => updateAmount(index, "credit", event.target.value)} placeholder="0" readOnly={Boolean(linkedClosure)} /></td>
+                  <td><button type="button" className="journal-entry-remove" onClick={() => removeLine(index)} disabled={Boolean(linkedClosure) || form.lines.length <= 2} aria-label={`Remove line ${index + 1}`}>×</button></td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
 
-        <button type="button" className="journal-entry-add-line" onClick={addLine}>＋ Add line</button>
+        {!linkedClosure && <button type="button" className="journal-entry-add-line" onClick={addLine}>＋ Add line</button>}
 
         <div className={`journal-entry-totals ${valid ? "is-balanced" : "is-unbalanced"}`}>
           <div><span>Total Debit</span><strong>Rp {formatAmount(totals.debit / 100) || "0"}</strong></div>

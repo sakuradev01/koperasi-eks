@@ -1,6 +1,8 @@
 import mongoose from "mongoose";
 import { JournalEntry } from "../models/journalEntry.model.js";
 import { CoaAccount } from "../models/coaAccount.model.js";
+import { Expense } from "../models/expense.model.js";
+import { SavingsWithdrawal } from "../models/savingsWithdrawal.model.js";
 import { BankReconciliation } from "../models/bankReconciliation.model.js";
 import { BankReconciliationItem } from "../models/bankReconciliationItem.model.js";
 import { recalculateReconciliationBalance } from "./bankReconciliationBalance.service.js";
@@ -224,18 +226,95 @@ export async function createSavingsWithdrawalJournalEntry({ withdrawalId, input 
 
 export async function getJournalEntry(id) {
   if (!mongoose.Types.ObjectId.isValid(String(id || ""))) return null;
-  return JournalEntry.findById(id).populate("lines.accountId", "accountName accountCode currency submenuId").lean();
+  const entry = await JournalEntry.findById(id)
+    .populate("lines.accountId", "accountName accountCode currency submenuId")
+    .lean();
+  if (!entry) return null;
+
+  const withdrawalId = idOf(entry.savingsWithdrawalId);
+  if (!withdrawalId) return entry;
+  const withdrawal = await SavingsWithdrawal.findById(withdrawalId)
+    .select("source status expenseId")
+    .populate({ path: "expenseId", select: "accountId" })
+    .lean();
+  entry.savingsWithdrawalId = withdrawal || { _id: withdrawalId, source: "missing" };
+  return entry;
+}
+
+async function assertPaidSavingsWithdrawalEditIsSafe(entry, nextData) {
+  const withdrawal = await SavingsWithdrawal.findById(entry.savingsWithdrawalId).lean();
+  if (!withdrawal
+    || withdrawal.source !== "admin_legacy"
+    || withdrawal.status !== "paid"
+    || idOf(withdrawal.journalEntryId) !== idOf(entry._id)
+    || !withdrawal.expenseId) {
+    throw new JournalEntryError("Jurnal penutupan ini tidak memiliki data pembayaran lengkap dan tidak dapat diedit di sini.", 409);
+  }
+
+  const expense = await Expense.findById(withdrawal.expenseId).lean();
+  if (!expense
+    || expense.status !== "paid"
+    || idOf(expense.savingsWithdrawalId) !== idOf(withdrawal._id)
+    || !expense.accountId) {
+    throw new JournalEntryError("Bukti pembayaran penutupan tabungan tidak cocok. Jurnal tidak dapat diedit.", 409);
+  }
+
+  if (new Date(nextData.transactionDate).getTime() !== new Date(entry.transactionDate).getTime()) {
+    throw new JournalEntryError("Tanggal jurnal penutupan mengikuti tanggal transfer dan tidak dapat diubah.", 409);
+  }
+
+  const previousLinesById = new Map(entry.lines.map((line) => [idOf(line._id), line]));
+  if (nextData.lines.length !== previousLinesById.size) {
+    throw new JournalEntryError("Jumlah baris jurnal penutupan yang sudah dibayar tidak dapat diubah.", 409);
+  }
+
+  for (const line of nextData.lines) {
+    const previousLine = previousLinesById.get(idOf(line._id));
+    if (!previousLine
+      || toCents(line.debit, "Debit") !== toCents(previousLine.debit, "Debit")
+      || toCents(line.credit, "Kredit") !== toCents(previousLine.credit, "Kredit")) {
+      throw new JournalEntryError("Nominal jurnal penutupan yang sudah dibayar tidak dapat diubah.", 409);
+    }
+  }
+
+  const bankAccountId = idOf(expense.accountId);
+  const previousBankLines = entry.lines.filter((line) => idOf(line.accountId) === bankAccountId);
+  const nextBankLines = nextData.lines.filter((line) => idOf(line.accountId) === bankAccountId);
+  if (previousBankLines.length !== 1
+    || nextBankLines.length !== 1
+    || idOf(previousBankLines[0]._id) !== idOf(nextBankLines[0]._id)
+    || Number(previousBankLines[0].debit) !== 0
+    || Number(nextBankLines[0].debit) !== 0) {
+    throw new JournalEntryError("Akun bank dan baris transfer harus tetap sesuai dengan bukti pembayaran.", 409);
+  }
+
+  const debitCents = nextData.lines.reduce((sum, line) => sum + toCents(line.debit, "Debit"), 0);
+  const creditCents = nextData.lines.reduce((sum, line) => sum + toCents(line.credit, "Kredit"), 0);
+  const nonBankCreditCents = nextData.lines
+    .filter((line) => idOf(line.accountId) !== bankAccountId)
+    .reduce((sum, line) => sum + toCents(line.credit, "Kredit"), 0);
+  const expectedGross = toCents(withdrawal.grossAmount, "Saldo bruto");
+  const expectedNonBankCredit = toCents(withdrawal.penaltyAmount, "Penalti")
+    + toCents(withdrawal.otherDeductionAmount, "Potongan lainnya");
+  const expectedBankCredit = toCents(withdrawal.netAmount, "Jumlah bersih")
+    + toCents(withdrawal.bankFeeAmount, "Biaya bank");
+
+  if (debitCents !== expectedGross
+    || creditCents !== expectedGross
+    || nonBankCreditCents !== expectedNonBankCredit
+    || toCents(nextBankLines[0].credit, "Kredit bank") !== expectedBankCredit
+    || Math.abs(Number(expense.amount) - Number(withdrawal.netAmount)) > 0.01) {
+    throw new JournalEntryError("Nominal jurnal tidak cocok dengan data penutupan dan bukti transfer.", 409);
+  }
 }
 
 export async function updateJournalEntry(id, input) {
   const entry = await JournalEntry.findById(id);
   if (!entry) return null;
-  if (entry.savingsWithdrawalId) {
-    throw new JournalEntryError("Jurnal penutupan tabungan terhubung ke bukti pembayaran dan hanya dapat dilihat dari Transaksi.", 409);
-  }
   const previousLines = entry.lines.map((line) => line.toObject());
   const previousTransactionDate = new Date(entry.transactionDate);
   const data = await prepareEntry(input, entry.lines);
+  if (entry.savingsWithdrawalId) await assertPaidSavingsWithdrawalEditIsSafe(entry, data);
   entry.$locals.previousLines = previousLines;
   entry.$locals.previousTransactionDate = previousTransactionDate;
   await assertCompletedReconciliationLocks(entry, data);
