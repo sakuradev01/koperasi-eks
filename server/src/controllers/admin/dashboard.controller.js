@@ -7,34 +7,44 @@ import { LoanPayment } from "../../models/loanPayment.model.js";
 import { Member } from "../../models/member.model.js";
 import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import { asyncHandler } from "../../utils/asyncHandler.js";
+import { calculateDashboardSavingsTotal } from "../../utils/dashboardSavingsTotal.js";
 
 const getDashboardStats = asyncHandler(async (req, res) => {
   try {
     // Get total members count
     const totalMembers = await Member.countDocuments();
-    const withdrawalSummary = await SavingsWithdrawal.aggregate([
-      { $match: { status: { $in: ["submitted", "reviewing", "approved", "waiting_payment"] } } },
-      { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: "$netAmount" } } },
+    const [withdrawalSummary, savingsSummary, paidClosureSummary] = await Promise.all([
+      SavingsWithdrawal.aggregate([
+        { $match: { status: { $in: ["submitted", "reviewing", "approved", "waiting_payment"] } } },
+        { $group: { _id: null, count: { $sum: 1 }, amount: { $sum: "$netAmount" } } },
+      ]),
+      Savings.aggregate([
+        {
+          $match: {
+            type: { $in: ["Setoran", "Penarikan"] },
+            status: "Approved",
+          },
+        },
+        { $group: { _id: "$type", totalAmount: { $sum: "$amount" } } },
+      ]),
+      SavingsWithdrawal.aggregate([
+        { $match: { status: "paid" } },
+        { $group: { _id: null, grossAmount: { $sum: "$grossAmount" } } },
+      ]),
     ]);
     const openSavingsWithdrawals = withdrawalSummary[0]?.count || 0;
     const openSavingsWithdrawalAmount = withdrawalSummary[0]?.amount || 0;
 
-    // Get total savings amount (only approved deposits)
-    const totalSavingsResult = await Savings.aggregate([
-      {
-        $match: {
-          type: "Setoran",
-          status: "Approved",
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          totalAmount: { $sum: "$amount" },
-        },
-      },
-    ]);
-    const totalSavings = totalSavingsResult[0]?.totalAmount || 0;
+    const approvedDeposits = savingsSummary.find((item) => item._id === "Setoran")?.totalAmount || 0;
+    const approvedWithdrawals = savingsSummary.find((item) => item._id === "Penarikan")?.totalAmount || 0;
+    const paidClosureGross = paidClosureSummary[0]?.grossAmount || 0;
+    // The dashboard shows the remaining savings balance: approved deposits
+    // minus withdrawals and the gross balance of fully paid closures.
+    const totalSavings = calculateDashboardSavingsTotal({
+      approvedDeposits,
+      approvedWithdrawals,
+      paidWithdrawalGross: paidClosureGross,
+    });
 
     // Get total products count
     const totalProducts = await Product.countDocuments();

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import toast from "react-hot-toast";
+import SearchableDropdown from "../../components/SearchableDropdown.jsx";
 import {
   createJournalEntry,
   getAllCategories,
@@ -126,6 +127,14 @@ export default function JournalEntryForm() {
     debit: sum.debit + cents(line.debitDisplay),
     credit: sum.credit + cents(line.creditDisplay),
   }), { debit: 0, credit: 0 }), [form.lines]);
+
+  const accountOptions = useMemo(() => accounts
+    .filter((account) => account.id != null)
+    .map((account) => ({
+      value: String(account.id),
+      label: [account.code, account.name].filter(Boolean).join(" · ") || "Unnamed account",
+      sublabel: account.submenuName || account.masterName || "",
+    })), [accounts]);
 
   const valid = useMemo(() => form.transactionDate
     && form.description.trim()
@@ -252,14 +261,16 @@ export default function JournalEntryForm() {
               {form.lines.map((line, index) => (
                 <tr key={line._id || `new-${index}`}>
                   <td>
-                    <select value={line.accountId} onChange={(event) => changeLine(index, "accountId", event.target.value)} required>
-                      <option value="">Select account</option>
-                      {accounts.map((account) => (
-                        <option key={account.id} value={account.id}>
-                          {[account.code, account.name].filter(Boolean).join(" · ")} — {account.submenuName || account.masterName}
-                        </option>
-                      ))}
-                    </select>
+                    <SearchableDropdown
+                      value={line.accountId}
+                      onChange={(value) => changeLine(index, "accountId", value)}
+                      options={accountOptions}
+                      placeholder="Select account"
+                      ariaLabel={`Search account for line ${index + 1}`}
+                      searchPlaceholder="Search account code, name, or group..."
+                      className="journal-entry-account-picker"
+                      portal
+                    />
                   </td>
                   <td><input value={line.description} maxLength={255} onChange={(event) => changeLine(index, "description", event.target.value)} placeholder="Optional" /></td>
                   <td><input inputMode="decimal" value={line.debitDisplay} onChange={(event) => updateAmount(index, "debit", event.target.value)} placeholder="0" /></td>
