@@ -404,7 +404,7 @@ This means BOTH `/api/admin/products` AND `/api/products` serve the same control
 
 | Method | Path | Handler | Middleware |
 |---|---|---|---|
-| POST | `/api/system/clear-all` | `clearAllData` | verifyToken |
+| DISABLED | `/api/system/clear-all` | `clearAllData` (commented) | Route and handler commented on 2026-12-10; endpoint is not mounted |
 
 ---
 

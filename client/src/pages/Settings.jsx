@@ -4,9 +4,11 @@ import api from "../api/index.jsx";
 
 const Settings = () => {
   const { userData: user } = useSelector((state) => state.auth);
+  /* Danger Zone intentionally disabled; preserve the old implementation for a future reviewed re-enable.
   const [confirmCode, setConfirmCode] = useState("");
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
+  */
   const [operators, setOperators] = useState([]);
   const [operatorsLoading, setOperatorsLoading] = useState(false);
   const [updatingOperatorId, setUpdatingOperatorId] = useState(null);
@@ -124,6 +126,7 @@ const Settings = () => {
     );
   }
 
+  /* Danger Zone action disabled; do not invoke without a separate reviewed re-enable.
   const handleClearAll = async () => {
     if (confirmCode !== "HAPUS-SEMUA-DATA") {
       alert("Ketik 'HAPUS-SEMUA-DATA' untuk konfirmasi");
@@ -148,6 +151,7 @@ const Settings = () => {
       setLoading(false);
     }
   };
+  */
 
   return (
     <div className="p-6">
@@ -260,7 +264,7 @@ const Settings = () => {
         </div>
       )}
 
-      {/* Danger Zone */}
+      {/* Danger Zone disabled. Keep markup commented for possible future use after security review.
       <div className="bg-red-50 border-2 border-red-300 rounded-lg p-6">
         <h2 className="text-xl font-bold text-red-700 mb-4">⚠️ Danger Zone</h2>
         
@@ -308,6 +312,7 @@ const Settings = () => {
           )}
         </div>
       </div>
+      */}
     </div>
   );
 };

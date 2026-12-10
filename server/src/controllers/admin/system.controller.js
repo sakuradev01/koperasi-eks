@@ -1,3 +1,5 @@
+/* Danger Zone bulk deletion intentionally disabled. Preserve the handler as a comment only;
+ * it is not exported, imported, mounted, or executable.
 import { Member } from "../../models/member.model.js";
 import { User } from "../../models/user.model.js";
 import { Savings } from "../../models/savings.model.js";
@@ -89,3 +91,4 @@ const clearAllData = asyncHandler(async (req, res) => {
 });
 
 export { clearAllData };
+*/

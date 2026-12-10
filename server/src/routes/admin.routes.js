@@ -72,7 +72,8 @@ import {
   rejectDonation,
   deleteDonation,
 } from "../controllers/admin/donation.controller.js";
-import { clearAllData } from "../controllers/admin/system.controller.js";
+// Danger Zone is intentionally disabled; keep this import commented for possible future use.
+// import { clearAllData } from "../controllers/admin/system.controller.js";
 import { verifyToken, requireAdmin } from "../middlewares/auth.middleware.js";
 import { requireFeaturePermission } from "../middlewares/permission.middleware.js";
 import {
@@ -335,6 +336,7 @@ router.post("/chart-of-accounts/getSubmenus", verifyToken, getSubmenusLegacy);
 router.get("/chart-of-accounts/:type", verifyToken, getAccountsByType);
 
 // System routes (danger zone)
-router.post("/system/clear-all", verifyToken, requireAdmin, clearAllData);
+// Disabled: the bulk-delete endpoint must not be registered or callable.
+// router.post("/system/clear-all", verifyToken, requireAdmin, clearAllData);
 
 export default router;
