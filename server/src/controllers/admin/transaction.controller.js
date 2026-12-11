@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 import { AccountingTransaction } from "../../models/accountingTransaction.model.js";
 import { Invoice } from "../../models/invoice.model.js";
 import { JournalEntry } from "../../models/journalEntry.model.js";
+import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import { TransactionSplit } from "../../models/transactionSplit.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
 import { CoaMaster } from "../../models/coaMaster.model.js";
@@ -39,6 +40,143 @@ function isBankAccount(account) {
   );
 }
 
+function getBankAccountIds(accounts = [], submenus = [], masters = []) {
+  const masterNames = new Map(masters.map((master) => [String(master._id), master.masterName]));
+  const submenuById = new Map(submenus.map((submenu) => [String(submenu._id), submenu]));
+
+  return new Set(accounts.flatMap((account) => {
+    const submenu = submenuById.get(String(account.submenuId || ""));
+    const masterName = masterNames.get(String(submenu?.masterId || "")) || "Assets";
+    return isBankAccount({
+      ...account,
+      submenuId: { submenuName: submenu?.submenuName, masterId: { masterName } },
+    }) ? [String(account._id)] : [];
+  }));
+}
+
+function normalizeMatchText(value) {
+  return String(value || "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+function sameUtcDay(left, right) {
+  const leftDate = new Date(left);
+  const rightDate = new Date(right);
+  return Number.isFinite(leftDate.getTime())
+    && Number.isFinite(rightDate.getTime())
+    && leftDate.getUTCFullYear() === rightDate.getUTCFullYear()
+    && leftDate.getUTCMonth() === rightDate.getUTCMonth()
+    && leftDate.getUTCDate() === rightDate.getUTCDate();
+}
+
+function amountInCents(value) {
+  const amount = Number(value);
+  return Number.isFinite(amount) ? Math.round(Math.abs(amount) * 100) : 0;
+}
+
+/**
+ * Identify only journal bank lines that have a matching bank transaction for
+ * the same legacy savings withdrawal. Withdrawal journals without a matching
+ * transaction remain part of the ledger.
+ */
+async function findPairedSavingsWithdrawalJournalLines(journalEntries = [], bankAccountIds = new Set()) {
+  const linkedEntries = journalEntries.filter((entry) => entry.savingsWithdrawalId);
+  if (!linkedEntries.length || !bankAccountIds.size) return new Map();
+
+  const withdrawals = await SavingsWithdrawal.find({
+    _id: { $in: linkedEntries.map((entry) => entry.savingsWithdrawalId) },
+  })
+    .select("_id memberId memberUuidSnapshot memberNameSnapshot")
+    .lean();
+  const withdrawalById = new Map(withdrawals.map((withdrawal) => [String(withdrawal._id), withdrawal]));
+  const descriptors = [];
+
+  for (const entry of linkedEntries) {
+    const withdrawal = withdrawalById.get(String(entry.savingsWithdrawalId));
+    if (!withdrawal) continue;
+
+    for (const line of entry.lines || []) {
+      const accountId = String(line.accountId || "");
+      const signedAmount = (Number(line.debit) || 0) - (Number(line.credit) || 0);
+      if (!bankAccountIds.has(accountId) || signedAmount >= 0) continue;
+
+      const timestamp = new Date(entry.transactionDate).getTime();
+      if (!Number.isFinite(timestamp)) continue;
+      const date = new Date(timestamp);
+      const dayStart = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+      const dayEnd = new Date(dayStart.getTime() + 24 * 60 * 60 * 1000);
+      const cents = amountInCents(signedAmount);
+      descriptors.push({
+        entry,
+        line,
+        accountId,
+        withdrawal,
+        cents,
+        dayStart,
+        dayEnd,
+      });
+    }
+  }
+
+  if (!descriptors.length) return new Map();
+
+  const dateAndAmountClauses = descriptors.map((descriptor) => ({
+    accountId: new mongoose.Types.ObjectId(descriptor.accountId),
+    transactionDate: { $gte: descriptor.dayStart, $lt: descriptor.dayEnd },
+    amount: {
+      $gte: Math.max(0, descriptor.cents - 1) / 100,
+      $lte: (descriptor.cents + 1) / 100,
+    },
+  }));
+  const transactions = await AccountingTransaction.find({
+    accountId: { $in: [...new Set(descriptors.map((row) => row.accountId))].map((id) => new mongoose.Types.ObjectId(id)) },
+    transactionType: "Withdrawal",
+    $or: [
+      { savingsWithdrawalId: { $in: linkedEntries.map((entry) => entry.savingsWithdrawalId) } },
+      ...dateAndAmountClauses,
+    ],
+  })
+    .select("_id accountId savingsWithdrawalId customerId transactionDate transactionType amount description notes")
+    .lean();
+
+  const matchedTransactionIds = new Set();
+  const pairedLines = new Map();
+  for (const descriptor of descriptors) {
+    const candidates = transactions.filter((transaction) => (
+      String(transaction.accountId) === descriptor.accountId
+      && transaction.transactionType === "Withdrawal"
+      && sameUtcDay(transaction.transactionDate, descriptor.entry.transactionDate)
+      && amountInCents(transaction.amount) === descriptor.cents
+    ));
+    const explicitMatches = candidates.filter((transaction) => (
+      String(transaction.savingsWithdrawalId || "") === String(descriptor.withdrawal._id)
+    ));
+    const memberId = String(descriptor.withdrawal.memberId || "");
+    const identityMatches = candidates.filter((transaction) => {
+      if (String(transaction.customerId || "") === memberId && memberId) return true;
+      const transactionText = normalizeMatchText(`${transaction.description || ""} ${transaction.notes || ""}`);
+      const uuid = normalizeMatchText(descriptor.withdrawal.memberUuidSnapshot);
+      const name = normalizeMatchText(descriptor.withdrawal.memberNameSnapshot);
+      return (uuid.length >= 5 && transactionText.includes(uuid))
+        || (name.length >= 5 && transactionText.includes(name));
+    });
+    const matches = explicitMatches.length ? explicitMatches : identityMatches;
+    if (matches.length !== 1 || matchedTransactionIds.has(String(matches[0]._id))) continue;
+
+    matchedTransactionIds.add(String(matches[0]._id));
+    pairedLines.set(`${descriptor.entry._id}:${descriptor.line._id}`, {
+      entryId: String(descriptor.entry._id),
+      accountId: descriptor.accountId,
+      transactionId: String(matches[0]._id),
+    });
+  }
+
+  return pairedLines;
+}
+
 async function calculateJournalEntryRunningBalances(journalRows = []) {
   const accountDetails = new Map();
   const visibleLines = journalRows.flatMap((row) => {
@@ -73,7 +211,7 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
     : {};
   const accountFilter = { accountId: { $in: objectIds } };
 
-  const [transactionTotals, transactionHistory, journalTotals, journalHistory] = await Promise.all([
+  const [transactionTotals, transactionHistory, journalTotals, journalHistory, linkedWithdrawalJournalEntries] = await Promise.all([
     AccountingTransaction.aggregate([
       { $match: accountFilter },
       {
@@ -108,9 +246,20 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
       },
     ]),
     JournalEntry.find({ "lines.accountId": { $in: objectIds }, ...historyDateFilter })
-      .select("_id transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
+      .select("_id savingsWithdrawalId transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
+      .lean(),
+    JournalEntry.find({
+      savingsWithdrawalId: { $type: "objectId" },
+      "lines.accountId": { $in: objectIds },
+    })
+      .select("_id savingsWithdrawalId transactionDate lines._id lines.accountId lines.debit lines.credit")
       .lean(),
   ]);
+
+  const pairedJournalLines = await findPairedSavingsWithdrawalJournalLines(
+    linkedWithdrawalJournalEntries,
+    new Set(accountIds),
+  );
 
   const ledgerBalances = new Map(accountIds.map((id) => [id, 0]));
   for (const row of transactionTotals) {
@@ -122,9 +271,19 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
     const normalBalance = normalBalanceMovement(masterName, row.debit, row.credit);
     ledgerBalances.set(accountId, (ledgerBalances.get(accountId) || 0) + normalBalance);
   }
+  for (const entry of linkedWithdrawalJournalEntries) {
+    for (const line of entry.lines || []) {
+      if (!pairedJournalLines.has(`${entry._id}:${line._id}`)) continue;
+      const accountId = String(line.accountId || "");
+      const masterName = accountDetails.get(accountId)?.masterName || "Assets";
+      const duplicatedMovement = normalBalanceMovement(masterName, line.debit, line.credit);
+      ledgerBalances.set(accountId, (ledgerBalances.get(accountId) || 0) - duplicatedMovement);
+    }
+  }
 
   const journalHistoryRows = journalHistory.flatMap((entry) => (entry.lines || []).flatMap((line) => {
     const accountId = String(line.accountId || "");
+    if (pairedJournalLines.has(`${entry._id}:${line._id}`)) return [];
     if (!ledgerBalances.has(accountId)) return [];
     const masterName = accountDetails.get(accountId)?.masterName || "Assets";
     const signedAmount = normalBalanceMovement(masterName, line.debit, line.credit);
@@ -159,7 +318,7 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
     });
   }
 
-  return calculateRunningBalances({
+  const runningBalances = calculateRunningBalances({
     ledgerBalances: [...ledgerBalances].map(([_id, balance]) => ({ _id, balance })),
     historyRows: [
       ...transactionHistory,
@@ -170,6 +329,13 @@ async function calculateJournalEntryRunningBalances(journalRows = []) {
       })),
     ],
   });
+  for (const pairedLine of pairedJournalLines.values()) {
+    const transactionBalance = runningBalances.get(pairedLine.transactionId);
+    if (transactionBalance !== undefined) {
+      runningBalances.set(`journal:${pairedLine.entryId}:${pairedLine.accountId}`, transactionBalance);
+    }
+  }
+  return runningBalances;
 }
 
 function normalizeNullable(value) {
@@ -647,7 +813,7 @@ export const getTransactions = async (req, res) => {
         : [],
       ledgerAccountIds.length && !categoryAccountIds.length
         ? JournalEntry.find({ "lines.accountId": { $in: ledgerAccountIds } })
-            .select("_id transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
+            .select("_id savingsWithdrawalId transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
             .lean()
         : [],
       categoryAccountIds.length && categoryMovementClauses.length
@@ -676,10 +842,15 @@ export const getTransactions = async (req, res) => {
         : [],
     ]);
 
+    const pairedJournalLines = await findPairedSavingsWithdrawalJournalLines(
+      journalLedgerEntries,
+      getBankAccountIds(accounts, submenus, masters),
+    );
     const ledgerBalanceByAccount = new Map(ledgerBalances.map((row) => [String(row._id), Number(row.balance) || 0]));
     const journalHistoryRows = [];
     for (const entry of journalLedgerEntries) {
       for (const line of entry.lines || []) {
+        if (pairedJournalLines.has(`${entry._id}:${line._id}`)) continue;
         const accountId = String(line.accountId);
         if (!ledgerBalanceByAccount.has(accountId)) continue;
         const debit = Number(line.debit) || 0;
