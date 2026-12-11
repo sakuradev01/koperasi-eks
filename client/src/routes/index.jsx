@@ -104,6 +104,10 @@ const router = createBrowserRouter(
           path="/reports/account-transactions"
           element={<AccountTransactions />}
         />
+        <Route
+          path="/reports/customer-receivable-history"
+          element={<AccountTransactions customerMode />}
+        />
         <Route path="/expense/admin" element={<ExpenseAdmin />} />
         <Route path="/expense/new" element={<ExpenseCreate />} />
         <Route path="/expense/report" element={<ExpenseReport />} />

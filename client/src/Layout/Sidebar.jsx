@@ -98,6 +98,7 @@ const menuIconMap = {
   Expenses: "expense",
   Akuntansi: "accounting",
   Reports: "reports",
+  "Customer Receivable History": "report",
   Pengaturan: "settings",
   Operator: "operator",
 };
@@ -231,6 +232,11 @@ const menuItems = [
       {
         title: "Account Transactions",
         path: "/reports/account-transactions",
+        permissionKey: "reports",
+      },
+      {
+        title: "Customer Receivable History",
+        path: "/reports/customer-receivable-history",
         permissionKey: "reports",
       },
     ],

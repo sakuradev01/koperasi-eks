@@ -18,6 +18,24 @@
   margin: 0;
 }
 
+.at-title {
+  margin: 0 0 4px;
+  color: #0f172a;
+  font-size: 24px;
+  font-weight: 800;
+}
+
+.at-member-name {
+  margin: 6px 0 0;
+  color: #475569;
+  font-size: 14px;
+}
+
+.at-member-name span {
+  color: #0f172a;
+  font-weight: 700;
+}
+
 .at-export-btn {
   display: inline-flex;
   align-items: center;
@@ -30,6 +48,11 @@
   font-size: 13px;
   font-weight: 700;
   cursor: pointer;
+}
+
+.at-export-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .at-filter-card {

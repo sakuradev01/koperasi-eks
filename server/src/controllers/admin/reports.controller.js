@@ -1992,8 +1992,13 @@ export function buildProfitLossCsvRows(payload) {
 
 function buildAccountTransactionsCsvRows(payload) {
   const rows = [];
-  rows.push(["Account Transactions (General Ledger)"]);
+  const hasCustomerFilter = String(payload.contactFilter || "").startsWith("customer_");
+  const selectedCustomer = hasCustomerFilter
+    ? (payload.contacts || []).find((contact) => contact.id === payload.contactFilter)
+    : null;
+  rows.push([hasCustomerFilter ? "Customer Receivable History" : "Account Transactions (General Ledger)"]);
   rows.push([`Period: ${payload.startDate} to ${payload.endDate}`]);
+  if (selectedCustomer) rows.push([`Member: ${selectedCustomer.name}`]);
   rows.push([""]);
 
   for (const account of payload.reportData) {
@@ -2002,37 +2007,37 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([`Under: ${account.master_name} > ${account.submenu_name}`]);
     rows.push([`Normal balance: ${account.normal_balance === "credit" ? "Credit" : "Debit"}`]);
     rows.push([""]);
-    rows.push(["Date", "Description", "Contact", "Invoice", "Debit", "Credit", "Balance"]);
-    rows.push(["Starting Balance", "", "", "", "", "", account.starting_balance.toFixed(2)]);
+    rows.push(hasCustomerFilter
+      ? ["Date", "Description", "Contact", "Invoice", "Debit", "Credit", "Balance"]
+      : ["Date", "Description", "Debit", "Credit", "Balance"]);
+    rows.push(hasCustomerFilter
+      ? ["Starting Balance", "", "", "", "", "", account.starting_balance.toFixed(2)]
+      : ["Starting Balance", "", "", "", account.starting_balance.toFixed(2)]);
     for (const txn of account.transactions) {
-      rows.push([
-        txn.date,
-        txn.description || "",
-        txn.contact_name || "",
-        txn.invoice_number || "",
-        txn.debit > 0 ? txn.debit.toFixed(2) : "",
-        txn.credit > 0 ? txn.credit.toFixed(2) : "",
-        txn.balance.toFixed(2),
-      ]);
+      rows.push(hasCustomerFilter
+        ? [
+          txn.date,
+          txn.description || "",
+          txn.contact_name || "",
+          txn.invoice_number || "",
+          txn.debit > 0 ? txn.debit.toFixed(2) : "",
+          txn.credit > 0 ? txn.credit.toFixed(2) : "",
+          txn.balance.toFixed(2),
+        ]
+        : [
+          txn.date,
+          txn.description || "",
+          txn.debit > 0 ? txn.debit.toFixed(2) : "",
+          txn.credit > 0 ? txn.credit.toFixed(2) : "",
+          txn.balance.toFixed(2),
+        ]);
     }
-    rows.push([
-      "Totals and Ending Balance",
-      "",
-      "",
-      "",
-      account.total_debit.toFixed(2),
-      account.total_credit.toFixed(2),
-      account.ending_balance.toFixed(2),
-    ]);
-    rows.push([
-      "Balance Change",
-      "",
-      "",
-      "",
-      account.balance_change_debit.toFixed(2),
-      account.balance_change_credit.toFixed(2),
-      "",
-    ]);
+    rows.push(hasCustomerFilter
+      ? ["Totals and Ending Balance", "", "", "", account.total_debit.toFixed(2), account.total_credit.toFixed(2), account.ending_balance.toFixed(2)]
+      : ["Totals and Ending Balance", "", account.total_debit.toFixed(2), account.total_credit.toFixed(2), account.ending_balance.toFixed(2)]);
+    rows.push(hasCustomerFilter
+      ? ["Balance Change", "", "", "", account.balance_change_debit.toFixed(2), account.balance_change_credit.toFixed(2), ""]
+      : ["Balance Change", "", account.balance_change_debit.toFixed(2), account.balance_change_credit.toFixed(2), ""]);
   }
 
   return rows;
@@ -2140,7 +2145,10 @@ export const filterAccountTransactionsReport = async (req, res) => {
 export const exportAccountTransactionsCsv = async (req, res) => {
   try {
     const payload = await buildAccountTransactionsPayload(req.query || {});
-    const filename = `account_transactions_${formatYmd(new Date())}.csv`;
+    const filenamePrefix = String(payload.contactFilter || "").startsWith("customer_")
+      ? "customer_receivable_history"
+      : "account_transactions";
+    const filename = `${filenamePrefix}_${formatYmd(new Date())}.csv`;
     sendCsv(res, filename, buildAccountTransactionsCsvRows(payload));
   } catch (error) {
     respondReportError(res, error);
