@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { Member } from "../../models/member.model.js";
+import { MemberRiplRequirement } from "../../models/memberRiplRequirement.model.js";
 import { Savings } from "../../models/savings.model.js";
 import { SavingsWithdrawal } from "../../models/savingsWithdrawal.model.js";
 import { calculateSavingsSchedule } from "../../services/savingsSchedule.service.js";
@@ -35,12 +36,13 @@ const requirePanelApiKey = (req, res, next) => {
   return next();
 };
 
-const resolveMembershipStatus = (member, latestPaidWithdrawal, paidSchedulePeriods) => {
+const resolveMembershipStatus = (member, latestPaidWithdrawal, paidSchedulePeriods, hasPendingRipl) => {
   const membershipStatus = String(member.membershipStatus || "").trim().toLowerCase();
   const registrationStatus = String(member.registrationStatus || "").trim().toLowerCase();
 
-  if (membershipStatus === "active" && member.isVerified === true) {
-    return paidSchedulePeriods >= COMPLETED_PERIODS ? "completed_36" : "active";
+  // Finance classifies pending address/RIPL changes as gray until reviewed.
+  if (member.addressUpdateStatus === "pending" || hasPendingRipl) {
+    return "not_member";
   }
 
   if (membershipStatus === "inactive") {
@@ -62,12 +64,12 @@ const resolveMembershipStatus = (member, latestPaidWithdrawal, paidSchedulePerio
   }
 
   if (registrationStatus === "rejected") return "not_member";
-  if (
-    membershipStatus === "draft" ||
-    registrationStatus === "pending" ||
-    member.isVerified !== true
-  ) {
-    return "pending";
+  if (registrationStatus === "pending" || member.isVerified !== true) return "not_member";
+
+  // A verified draft is orange; legacy verified records with no explicit
+  // membershipStatus are active according to getEffectiveMembershipStatus.
+  if (membershipStatus === "active" || membershipStatus === "draft" || membershipStatus === "") {
+    return paidSchedulePeriods >= COMPLETED_PERIODS ? "completed_36" : "active";
   }
 
   return "unclassified";
@@ -93,11 +95,17 @@ const getAlumniMembershipStatuses = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, { statuses: [] }));
   }
 
-  const members = await Member.find({ uuid: { $in: uuids } })
-    .select("uuid isVerified registrationStatus membershipStatus productId currentUpgradeId")
-    .populate("productId", "depositAmount termDuration")
-    .populate("currentUpgradeId")
-    .lean();
+  const [members, pendingRiplRequirements] = await Promise.all([
+    Member.find({ uuid: { $in: uuids } })
+      .select("uuid isVerified registrationStatus membershipStatus addressUpdateStatus productId currentUpgradeId")
+      .populate("productId", "depositAmount termDuration")
+      .populate("currentUpgradeId")
+      .lean(),
+    MemberRiplRequirement.find({ memberUuid: { $in: uuids }, status: "pending" })
+      .select("memberUuid")
+      .lean(),
+  ]);
+  const pendingRiplUuids = new Set(pendingRiplRequirements.map((item) => item.memberUuid));
   const memberIds = members.map((member) => member._id);
   const [latestPaidWithdrawals, savingsRows] = memberIds.length
     ? await Promise.all([
@@ -149,7 +157,7 @@ const getAlumniMembershipStatuses = asyncHandler(async (req, res) => {
 
     return {
       uuid,
-      status: resolveMembershipStatus(member, withdrawal, paidSchedulePeriods),
+      status: resolveMembershipStatus(member, withdrawal, paidSchedulePeriods, pendingRiplUuids.has(uuid)),
     };
   });
 
