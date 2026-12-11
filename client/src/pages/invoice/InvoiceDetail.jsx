@@ -455,6 +455,7 @@ export default function InvoiceDetail({
   const autoPrintRef = useRef(false);
   const invoiceSectionRef = useRef(null);
   const paymentSectionRef = useRef(null);
+  const projectionSectionRef = useRef(null);
   const paymentAttachmentInputRef = useRef(null);
   const previousDocumentTitleRef = useRef(null);
   const [loading, setLoading] = useState(true);
@@ -1115,12 +1116,18 @@ export default function InvoiceDetail({
     }
 
     const sectionRef =
-      tabName === "payment" ? paymentSectionRef : invoiceSectionRef;
+      tabName === "payment"
+        ? paymentSectionRef
+        : tabName === "projection"
+          ? projectionSectionRef
+          : invoiceSectionRef;
     if (publicView) return;
 
     const detailPath =
       tabName === "payment"
         ? `/payment/${invoiceNumber}`
+        : tabName === "projection"
+          ? `/invoice/${invoiceNumber}/projection`
         : `/invoice/${invoiceNumber}`;
 
     setActiveDetailTab(tabName);
@@ -2298,6 +2305,15 @@ export default function InvoiceDetail({
               >
                 Payment
               </button>
+              <button
+                type="button"
+                className={`inv-samit-tab ${
+                  activeDetailTab === "projection" ? "active" : ""
+                }`}
+                onClick={() => switchDetailTab("projection")}
+              >
+                Projection vs Realization
+              </button>
             </div>
             <div className="inv-samit-toolbar-actions">
               <button
@@ -2855,8 +2871,25 @@ export default function InvoiceDetail({
                 ) : null}
               </section>
             </div>
-            {!publicView ? <PaymentOverviewTables /> : null}
           </div>
+
+          {!publicView ? (
+            <section
+              className={`inv-tab-panel inv-no-print ${
+                activeDetailTab === "projection" ? "" : "is-hidden"
+              }`}
+              id="projection-realization"
+              ref={projectionSectionRef}
+            >
+              <div className="inv-projection-tab-header">
+                <h2>Projection vs Realization</h2>
+                <p>
+                  Bandingkan rencana pembayaran dengan realisasi untuk invoice ini.
+                </p>
+              </div>
+              <PaymentOverviewTables />
+            </section>
+          ) : null}
 
           {!publicView ? (
             <section

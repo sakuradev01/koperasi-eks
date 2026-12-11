@@ -129,6 +129,10 @@ const router = createBrowserRouter(
           path="/payment/:invoiceNumber"
           element={<InvoiceDetail initialDetailTab="payment" />}
         />
+        <Route
+          path="/invoice/:invoiceNumber/projection"
+          element={<InvoiceDetail initialDetailTab="projection" />}
+        />
         <Route path="/invoice/:invoiceNumber/edit" element={<InvoiceForm />} />
         <Route path="/invoice/:invoiceNumber" element={<InvoiceDetail />} />
         <Route path="/tos" element={<TermOfServices />} />
