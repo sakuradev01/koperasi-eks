@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "react-toastify";
 import { getMembers } from "../../api/accountingApi.jsx";
@@ -250,6 +251,10 @@ function CustomerCombobox({ members, value, onChange }) {
 function ProductCombobox({ products, value, onSelect, onClear }) {
   const [search, setSearch] = useState("");
   const [isOpen, setIsOpen] = useState(false);
+  const [hoveredProduct, setHoveredProduct] = useState(null);
+  const [tooltipPosition, setTooltipPosition] = useState(null);
+  const tooltipRef = useRef(null);
+  const tooltipHideTimerRef = useRef(null);
 
   const selectedProduct = useMemo(
     () =>
@@ -280,10 +285,54 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
   }, [products, search, selectedProduct, value]);
 
   const selectProduct = (product) => {
+    window.clearTimeout(tooltipHideTimerRef.current);
+    setHoveredProduct(null);
     onSelect(product);
     setSearch(getProductLabel(product));
     setIsOpen(false);
   };
+
+  const showProductDescription = (event, product) => {
+    if (!product.description) return;
+    window.clearTimeout(tooltipHideTimerRef.current);
+    const rect = event.currentTarget.getBoundingClientRect();
+    setTooltipPosition(null);
+    setHoveredProduct({
+      product,
+      anchor: { top: rect.top, right: rect.right },
+    });
+  };
+
+  const scheduleTooltipClose = () => {
+    window.clearTimeout(tooltipHideTimerRef.current);
+    tooltipHideTimerRef.current = window.setTimeout(() => {
+      setHoveredProduct(null);
+    }, 180);
+  };
+
+  useLayoutEffect(() => {
+    if (!hoveredProduct) return;
+
+    const tooltip = tooltipRef.current;
+    const margin = 12;
+    const width = tooltip?.offsetWidth || Math.min(420, window.innerWidth - margin * 2);
+    const height = tooltip?.offsetHeight || 320;
+    const showOnRight = window.innerWidth - hoveredProduct.anchor.right >= width + 20;
+    const left = showOnRight
+      ? hoveredProduct.anchor.right + 12
+      : Math.max(margin, hoveredProduct.anchor.right - width - 12);
+    const top = Math.max(
+      margin,
+      Math.min(hoveredProduct.anchor.top, window.innerHeight - height - margin),
+    );
+
+    setTooltipPosition({ top, left });
+  }, [hoveredProduct]);
+
+  useEffect(
+    () => () => window.clearTimeout(tooltipHideTimerRef.current),
+    [],
+  );
 
   return (
     <div
@@ -336,6 +385,17 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
                 className={`inv-combobox-option ${
                   String(product._id) === String(value) ? "active" : ""
                 }`}
+                aria-describedby={
+                  product.description
+                    ? `invoice-product-description-${product._id}`
+                    : undefined
+                }
+                onMouseEnter={(event) =>
+                  showProductDescription(event, product)
+                }
+                onMouseLeave={scheduleTooltipClose}
+                onFocus={(event) => showProductDescription(event, product)}
+                onBlur={scheduleTooltipClose}
                 onMouseDown={(event) => {
                   event.preventDefault();
                   selectProduct(product);
@@ -344,15 +404,6 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
                 <span className="inv-combobox-name">
                   {getProductLabel(product)}
                 </span>
-                <span className="inv-combobox-meta">
-                  Harga {formatMoney(product.price || 0)}{" "}
-                  {product.archived ? " • Archived" : ""}
-                </span>
-                {product.description ? (
-                  <span className="inv-combobox-meta">
-                    {product.description}
-                  </span>
-                ) : null}
               </button>
             ))
           ) : (
@@ -362,6 +413,29 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
           )}
         </div>
       ) : null}
+      {hoveredProduct?.product.description
+        ? createPortal(
+            <div
+              ref={tooltipRef}
+              id={`invoice-product-description-${hoveredProduct.product._id}`}
+              className="inv-product-description-tooltip"
+              role="tooltip"
+              style={tooltipPosition || { top: 12, left: 12 }}
+              onMouseEnter={() =>
+                window.clearTimeout(tooltipHideTimerRef.current)
+              }
+              onMouseLeave={scheduleTooltipClose}
+            >
+              <div className="inv-product-description-tooltip-title">
+                Deskripsi Produk
+              </div>
+              <div className="inv-product-description-tooltip-content">
+                {hoveredProduct.product.description}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }
