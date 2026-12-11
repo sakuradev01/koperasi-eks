@@ -458,19 +458,24 @@ export default function AccountTransactions({ customerMode = false } = {}) {
 
               <div className="at-table-wrap">
                 <table className="at-table">
+                  <colgroup>
+                    <col className="at-col-date" />
+                    <col />
+                    <col className="at-col-money" />
+                    <col className="at-col-money" />
+                    <col className="at-col-balance" />
+                  </colgroup>
                   <thead>
                     <tr>
-                      <th style={{ width: 130 }}>Date</th>
+                      <th>Date</th>
                       <th>Description</th>
-                      {customerMode ? <th style={{ width: 180 }}>Contact</th> : null}
-                      {customerMode ? <th style={{ width: 150 }}>Invoice</th> : null}
-                      <th className="num" style={{ width: 140 }}>
+                      <th className="num">
                         Debit
                       </th>
-                      <th className="num" style={{ width: 140 }}>
+                      <th className="num">
                         Credit
                       </th>
-                      <th className="num" style={{ width: 160 }}>
+                      <th className="num">
                         Balance
                       </th>
                     </tr>
@@ -479,8 +484,6 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                     <tr className="at-row-starting">
                       <td />
                       <td>Starting Balance</td>
-                      {customerMode ? <td /> : null}
-                      {customerMode ? <td /> : null}
                       <td className="num" />
                       <td className="num" />
                       <td
@@ -501,7 +504,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                             year: "numeric",
                           })}
                         </td>
-                        <td>
+                        <td className="at-description-cell">
                           <a
                             className="at-link"
                             href={buildAccountTransactionsRowHref(account, txn.transaction_id)}
@@ -510,9 +513,10 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                           >
                             {txn.description || `Transaction #${txn.transaction_id}`}
                           </a>
+                          {customerMode && txn.invoice_number ? (
+                            <span className="at-invoice-ref">Invoice {txn.invoice_number}</span>
+                          ) : null}
                         </td>
-                        {customerMode ? <td>{txn.contact_name || ""}</td> : null}
-                        {customerMode ? <td>{txn.invoice_number || ""}</td> : null}
                         <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
                           {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
                         </td>
@@ -525,11 +529,10 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                       </tr>
                     ))}
 
+                  </tbody>
+                  <tfoot>
                     <tr className="at-row-total">
-                      <td />
-                      <td>Totals and Ending Balance</td>
-                      {customerMode ? <td /> : null}
-                      {customerMode ? <td /> : null}
+                      <td colSpan={2}>Totals and Ending Balance</td>
                       <td className="num">{formatMoney(account.total_debit)}</td>
                       <td className="num">{formatMoney(account.total_credit)}</td>
                       <td
@@ -540,12 +543,8 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                         {formatSignedMoney(account.ending_balance)}
                       </td>
                     </tr>
-
                     <tr className="at-row-change">
-                      <td />
-                      <td>Balance Change</td>
-                      {customerMode ? <td /> : null}
-                      {customerMode ? <td /> : null}
+                      <td colSpan={2}>Balance Change</td>
                       <td className={`num ${Number(account.balance_change_debit || 0) > 0 ? (balanceChange >= 0 ? "at-positive" : "at-negative") : ""}`}>
                         {Number(account.balance_change_debit || 0) > 0 ? formatMoney(account.balance_change_debit) : ""}
                       </td>
@@ -554,7 +553,7 @@ export default function AccountTransactions({ customerMode = false } = {}) {
                       </td>
                       <td />
                     </tr>
-                  </tbody>
+                  </tfoot>
                 </table>
               </div>
             </div>
