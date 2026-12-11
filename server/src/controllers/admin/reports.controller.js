@@ -1653,6 +1653,7 @@ export function buildAccountTransactionsData({
       description: overrides.description ?? transaction.description ?? "",
       notes: overrides.notes ?? transaction.notes ?? "",
       contact_name: contactName || "",
+      invoice_number: transaction.invoiceNumber || "",
       debit: roundReportMoney(debitCredit.debit),
       credit: roundReportMoney(debitCredit.credit),
       ...(overrides.journalEntryId ? { journal_entry_id: overrides.journalEntryId } : {}),
@@ -2001,12 +2002,14 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([`Under: ${account.master_name} > ${account.submenu_name}`]);
     rows.push([`Normal balance: ${account.normal_balance === "credit" ? "Credit" : "Debit"}`]);
     rows.push([""]);
-    rows.push(["Date", "Description", "Debit", "Credit", "Balance"]);
-    rows.push(["Starting Balance", "", "", "", account.starting_balance.toFixed(2)]);
+    rows.push(["Date", "Description", "Contact", "Invoice", "Debit", "Credit", "Balance"]);
+    rows.push(["Starting Balance", "", "", "", "", "", account.starting_balance.toFixed(2)]);
     for (const txn of account.transactions) {
       rows.push([
         txn.date,
         txn.description || "",
+        txn.contact_name || "",
+        txn.invoice_number || "",
         txn.debit > 0 ? txn.debit.toFixed(2) : "",
         txn.credit > 0 ? txn.credit.toFixed(2) : "",
         txn.balance.toFixed(2),
@@ -2015,12 +2018,16 @@ function buildAccountTransactionsCsvRows(payload) {
     rows.push([
       "Totals and Ending Balance",
       "",
+      "",
+      "",
       account.total_debit.toFixed(2),
       account.total_credit.toFixed(2),
       account.ending_balance.toFixed(2),
     ]);
     rows.push([
       "Balance Change",
+      "",
+      "",
       "",
       account.balance_change_debit.toFixed(2),
       account.balance_change_credit.toFixed(2),

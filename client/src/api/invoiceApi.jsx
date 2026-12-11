@@ -26,6 +26,11 @@ export const getInvoices = async (params = {}) => {
   return response.data;
 };
 
+export const getTransactionInvoiceOptions = async (params = {}) => {
+  const response = await api.get("/api/admin/invoices/transaction-options", { params });
+  return response.data;
+};
+
 export const exportInvoices = async (params = {}) => {
   const response = await api.get("/api/admin/invoices/export", {
     params,

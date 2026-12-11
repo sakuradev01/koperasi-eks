@@ -14,13 +14,13 @@ import {
   getAllCategories,
   getAssetsAccounts,
   getSalesTaxes,
-  getMembers,
   getReconciliation,
   toggleMatch,
   completeReconciliation,
   updateClosingBalance,
 } from "../../api/accountingApi";
 import { API_URL } from "../../api/config";
+import { getTransactionInvoiceOptions } from "../../api/invoiceApi.jsx";
 import { getVisiblePageNumbers } from "../../utils/transactionPagination";
 import {
   buildTransactionXlsx,
@@ -223,14 +223,20 @@ function SearchableDropdown({ value, onChange, options, placeholder = "Select...
 }
 
 // ==================== CUSTOMER COMBOBOX COMPONENT ====================
-function CustomerCombobox({ value, onChange, customers = [] }) {
+function CustomerCombobox({ invoiceNumber, customerId, customerName, disabled = false, onChange }) {
   const [search, setSearch] = useState("");
+  const [invoices, setInvoices] = useState([]);
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(-1);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const containerRef = useRef(null);
-  const inputRef = useRef(null);
 
-  const selectedCustomer = customers.find((c) => c.id === value);
+  const selectedLabel = invoiceNumber
+    ? `${invoiceNumber} — ${customerName || "Customer"}`
+    : customerId
+      ? `${customerName || "Customer"} — no invoice linked`
+      : "";
 
   useEffect(() => {
     const handler = (e) => { if (containerRef.current && !containerRef.current.contains(e.target)) setIsOpen(false); };
@@ -238,25 +244,53 @@ function CustomerCombobox({ value, onChange, customers = [] }) {
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
-  const filtered = useMemo(() => {
-    if (!search) return customers;
-    const q = search.toLowerCase();
-    return customers.filter((c) => c.name.toLowerCase().includes(q) || (c.email || "").toLowerCase().includes(q));
-  }, [customers, search]);
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let cancelled = false;
+    const timeoutId = setTimeout(async () => {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const response = await getTransactionInvoiceOptions({ search: search.trim(), limit: 30 });
+        if (!cancelled) setInvoices(response.data || []);
+      } catch {
+        if (!cancelled) setLoadError(true);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }, search.trim() ? 250 : 0);
 
-  const handleKeyDown = (e) => {
-    if (e.key === "ArrowDown") { e.preventDefault(); setHighlightIdx((i) => Math.min(i + 1, filtered.length - 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlightIdx((i) => Math.max(i - 1, 0)); }
-    else if (e.key === "Enter") { e.preventDefault(); if (highlightIdx >= 0 && filtered[highlightIdx]) { onChange(filtered[highlightIdx].id); setIsOpen(false); setSearch(""); } }
-    else if (e.key === "Escape") { setIsOpen(false); }
+    return () => {
+      cancelled = true;
+      clearTimeout(timeoutId);
+    };
+  }, [isOpen, search]);
+
+  const selectInvoice = (invoice) => {
+    onChange(invoice);
+    setIsOpen(false);
+    setSearch("");
+    setHighlightIdx(-1);
   };
 
-  if (selectedCustomer) {
+  const handleKeyDown = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); setHighlightIdx((i) => Math.min(i + 1, invoices.length - 1)); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); setHighlightIdx((i) => Math.max(i - 1, 0)); }
+    else if (e.key === "Enter") { e.preventDefault(); if (highlightIdx >= 0 && invoices[highlightIdx]) selectInvoice(invoices[highlightIdx]); }
+    else if (e.key === "Escape") { setIsOpen(false); setSearch(""); }
+  };
+
+  if (selectedLabel && !isOpen) {
     return (
       <div ref={containerRef} className="flex items-center gap-2">
         <div className="flex-1 border border-blue-200 rounded-md px-3 py-2.5 text-sm bg-gray-50 flex items-center justify-between">
-          <span className="text-gray-900">{selectedCustomer.name}</span>
-          <button type="button" onClick={() => onChange("")} className="text-pink-600 hover:text-pink-800 text-xs font-medium ml-2">Clear</button>
+          <span className="text-gray-900">{selectedLabel}</span>
+          {!disabled && (
+            <span className="ml-2 flex shrink-0 items-center gap-3">
+              <button type="button" onClick={() => setIsOpen(true)} className="text-blue-700 hover:text-blue-900 text-xs font-medium">Change</button>
+              <button type="button" onClick={() => onChange(null)} className="text-pink-600 hover:text-pink-800 text-xs font-medium">Clear</button>
+            </span>
+          )}
         </div>
       </div>
     );
@@ -264,22 +298,29 @@ function CustomerCombobox({ value, onChange, customers = [] }) {
 
   return (
     <div ref={containerRef} className="relative">
-      <input ref={inputRef} type="text" value={search}
+      <input type="text" value={search} disabled={disabled}
         onChange={(e) => { setSearch(e.target.value); setIsOpen(true); setHighlightIdx(-1); }}
         onFocus={() => { setIsOpen(true); setHighlightIdx(-1); }}
         onKeyDown={handleKeyDown}
-        placeholder="Search or select customer..."
+        placeholder="Search invoice number or member name..."
         className="w-full border border-blue-200 rounded-md px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-pink-500 focus:border-pink-500" />
-      {isOpen && filtered.length > 0 && (
+      {isOpen && (
         <div className="absolute top-full left-0 mt-1 w-full bg-white border border-gray-200 rounded-lg shadow-xl z-50 max-h-48 overflow-y-auto">
-          {filtered.map((c, idx) => (
-            <div key={c.id}
-              onClick={() => { onChange(c.id); setIsOpen(false); setSearch(""); }}
+          {loading ? <div className="px-3 py-2 text-sm text-gray-500">Loading invoices...</div> : null}
+          {!loading && loadError ? <div className="px-3 py-2 text-sm text-red-600">Could not load invoices.</div> : null}
+          {!loading && !loadError && invoices.map((invoice, idx) => (
+            <div key={invoice.invoiceNumber}
+              onClick={() => selectInvoice(invoice)}
               className={`px-3 py-2 cursor-pointer transition ${idx === highlightIdx ? "bg-pink-50" : "hover:bg-gray-50"}`}>
-              <div className="text-sm font-medium text-gray-900">{c.name}</div>
-              {c.email && <div className="text-xs text-gray-400">{c.email}</div>}
+              <div className="text-sm font-medium text-gray-900">{invoice.invoiceNumber} — {invoice.customerName}</div>
+              <div className="text-xs text-gray-400">
+                {[invoice.customerEmail, invoice.status].filter(Boolean).join(" · ")}
+              </div>
             </div>
           ))}
+          {!loading && !loadError && !invoices.length ? (
+            <div className="px-3 py-2 text-sm text-gray-500">No matching invoices found.</div>
+          ) : null}
         </div>
       )}
     </div>
@@ -315,7 +356,6 @@ export default function Transactions() {
   const [assetsAccounts, setAssetsAccounts] = useState({});
   const [categories, setCategories] = useState([]);
   const [salesTaxes, setSalesTaxes] = useState([]);
-  const [customers, setCustomers] = useState([]);
   const [customVendors, setCustomVendors] = useState([]);
 
   const reportQuery = useMemo(() => {
@@ -376,7 +416,7 @@ export default function Transactions() {
     transactionDate: new Date().toISOString().split("T")[0],
     description: "", accountId: "", transactionType: "Deposit",
     amountDisplay: "", amount: 0, categoryId: "", categoryType: "", notes: "", senderName: "",
-    includeSalesTax: false, salesTaxId: "", vendorId: "", customerId: "",
+    includeSalesTax: false, salesTaxId: "", vendorId: "", customerId: "", customerName: "", invoiceNumber: "", invoiceLocked: false,
   });
 
   // ===== Split Transaction State =====
@@ -460,23 +500,14 @@ export default function Transactions() {
   // ==================== DATA FETCHING ====================
   const refreshReferenceData = useCallback(async () => {
     try {
-      const [assetsRes, catRes, taxRes, membersRes] = await Promise.all([
+      const [assetsRes, catRes, taxRes] = await Promise.all([
         getAssetsAccounts(),
         getAllCategories(),
         getSalesTaxes("active"),
-        getMembers(),
       ]);
       if (assetsRes.success) setAssetsAccounts(applyReportBalancesToAccountGroups(assetsRes.data || {}));
       if (catRes.success) setCategories(catRes.data || []);
       if (taxRes.success) setSalesTaxes(taxRes.data || []);
-      if (membersRes.success) {
-        setCustomers((membersRes.data || []).map((member) => ({
-          id: member._id,
-          name: member.name || "-",
-          email: member.email || member.user?.email || "",
-          uuid: member.uuid || "",
-        })));
-      }
     } catch {
       toast.error("Failed to load accounting options");
     }
@@ -812,7 +843,7 @@ export default function Transactions() {
       transactionDate: new Date().toISOString().split("T")[0],
       description: "", accountId: selectedAccountId || "", transactionType: type,
       amountDisplay: "", amount: 0, categoryId: "", categoryType: "", notes: "", senderName: "",
-      includeSalesTax: false, salesTaxId: "", vendorId: "", customerId: "",
+      includeSalesTax: false, salesTaxId: "", vendorId: "", customerId: "", customerName: "", invoiceNumber: "", invoiceLocked: false,
     });
     setSplits([]);
     setIsSplitMode(false);
@@ -839,6 +870,9 @@ export default function Transactions() {
       salesTaxId: txn.salesTaxId || "",
       vendorId: txn.vendorId || "",
       customerId: txn.customerId?._id || txn.customerId || "",
+      customerName: txn.customerId?.name || "",
+      invoiceNumber: txn.invoiceNumber || "",
+      invoiceLocked: !!txn.invoicePaymentId,
     });
     if (txn.isSplit && txn.splitCategories) {
       setSplits(txn.splitCategories.map((s) => ({
@@ -894,10 +928,11 @@ export default function Transactions() {
         categoryType: form.categoryType,
         notes: form.notes,
         senderName: form.senderName,
+        customerId: form.customerId || "",
+        invoiceNumber: form.invoiceNumber || "",
       };
       if (form.includeSalesTax && form.salesTaxId) payload.salesTaxId = form.salesTaxId;
       if (form.vendorId) payload.vendorId = form.vendorId;
-      if (form.customerId) payload.customerId = form.customerId;
       if (isSplitMode && splits.length > 0) {
         payload.splits = splits.map((s) => ({
           amount: parseFloat(s.amount) || 0,
@@ -2004,10 +2039,22 @@ export default function Transactions() {
 
                 {/* Customer Section */}
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Customer (from Anggota)</label>
-                  <CustomerCombobox value={form.customerId}
-                    onChange={(v) => setForm({ ...form, customerId: v })}
-                    customers={customers} />
+                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Customer / Invoice</label>
+                  <CustomerCombobox
+                    invoiceNumber={form.invoiceNumber}
+                    customerId={form.customerId}
+                    customerName={form.customerName}
+                    disabled={form.invoiceLocked}
+                    onChange={(invoice) => setForm((prev) => ({
+                      ...prev,
+                      customerId: invoice?.memberId || "",
+                      customerName: invoice?.customerName || "",
+                      invoiceNumber: invoice?.invoiceNumber || "",
+                    }))}
+                  />
+                  {form.invoiceLocked ? (
+                    <p className="mt-1 text-xs text-gray-500">This invoice link is managed by the payment record.</p>
+                  ) : null}
                 </div>
 
                 {/* Sender Name */}

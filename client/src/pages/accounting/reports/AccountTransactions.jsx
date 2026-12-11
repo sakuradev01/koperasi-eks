@@ -383,6 +383,8 @@ export default function AccountTransactions() {
                     <tr>
                       <th style={{ width: 130 }}>Date</th>
                       <th>Description</th>
+                      <th style={{ width: 180 }}>Contact</th>
+                      <th style={{ width: 150 }}>Invoice</th>
                       <th className="num" style={{ width: 140 }}>
                         Debit
                       </th>
@@ -428,6 +430,8 @@ export default function AccountTransactions() {
                             {txn.description || `Transaction #${txn.transaction_id}`}
                           </a>
                         </td>
+                        <td>{txn.contact_name || ""}</td>
+                        <td>{txn.invoice_number || ""}</td>
                         <td className={`num ${Number(txn.debit || 0) > 0 ? debitMovementClass : ""}`}>
                           {Number(txn.debit || 0) > 0 ? formatMoney(txn.debit) : ""}
                         </td>

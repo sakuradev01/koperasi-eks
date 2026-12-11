@@ -51,6 +51,10 @@ function normalizeString(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
+function escapeRegularExpression(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function normalizeNullable(value) {
   if (value === undefined || value === null) return null;
   if (typeof value === "string") {
@@ -1225,6 +1229,59 @@ export const validateInvoiceNumber = asyncHandler(async (req, res) => {
       available,
     }),
   );
+});
+
+export const getTransactionInvoiceOptions = asyncHandler(async (req, res) => {
+  const search = normalizeString(req.query.search).slice(0, 120);
+  const limit = Math.min(Math.max(normalizeNumber(req.query.limit, 30), 1), 50);
+  const query = { memberId: { $type: "objectId" } };
+
+  if (search) {
+    const searchPattern = new RegExp(escapeRegularExpression(search), "i");
+    const matchingMembers = await Member.find({
+      $or: [
+        { name: searchPattern },
+        { email: searchPattern },
+        { uuid: searchPattern },
+      ],
+    })
+      .select("_id")
+      .limit(500)
+      .lean();
+    query.$or = [
+      { invoiceNumber: searchPattern },
+      { "customerSnapshot.name": searchPattern },
+      { "customerSnapshot.email": searchPattern },
+      { "customerSnapshot.uuid": searchPattern },
+    ];
+    if (matchingMembers.length) {
+      query.$or.push({ memberId: { $in: matchingMembers.map((member) => member._id) } });
+    }
+  }
+
+  const invoices = await Invoice.find(query)
+    .select("invoiceNumber memberId customerSnapshot status issuedDate")
+    .populate("memberId", "name email uuid")
+    .sort({ issuedDate: -1, _id: -1 })
+    .limit(limit)
+    .lean();
+
+  const data = invoices.map((invoice) => {
+    const member = invoice.memberId && typeof invoice.memberId === "object"
+      ? invoice.memberId
+      : null;
+    return {
+      invoiceNumber: invoice.invoiceNumber,
+      memberId: String(member?._id || invoice.memberId || ""),
+      customerName: member?.name || invoice.customerSnapshot?.name || "-",
+      customerEmail: member?.email || invoice.customerSnapshot?.email || "",
+      customerUuid: member?.uuid || invoice.customerSnapshot?.uuid || "",
+      status: invoice.status || "",
+      issuedDate: invoice.issuedDate || null,
+    };
+  });
+
+  res.status(200).json(new ApiResponse(200, data));
 });
 
 export const getAllInvoices = asyncHandler(async (req, res) => {

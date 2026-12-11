@@ -1,6 +1,7 @@
 import fs from "fs";
 import mongoose from "mongoose";
 import { AccountingTransaction } from "../../models/accountingTransaction.model.js";
+import { Invoice } from "../../models/invoice.model.js";
 import { JournalEntry } from "../../models/journalEntry.model.js";
 import { TransactionSplit } from "../../models/transactionSplit.model.js";
 import { CoaAccount } from "../../models/coaAccount.model.js";
@@ -1117,6 +1118,7 @@ export const createTransaction = async (req, res) => {
     const includeSalesTax = normalizeBooleanish(body.includeSalesTax ?? body.include_sales_tax, false);
     const salesTaxId = normalizeNullable(body.salesTaxId ?? body.sales_tax_id);
     const customerId = normalizeNullable(body.customerId ?? body.customer_id);
+    const invoiceNumber = normalizeNullable(body.invoiceNumber ?? body.invoice_number);
     const vendorId = normalizeNullable(body.vendorId ?? body.vendor_id);
     const notes = body.notes ?? "";
     const senderName = body.senderName ?? body.sender_name ?? "";
@@ -1131,6 +1133,21 @@ export const createTransaction = async (req, res) => {
       return res.status(400).json({ success: false, message: "Tipe transaksi tidak valid" });
     }
 
+    let linkedCustomerId = customerId;
+    const normalizedInvoiceNumber = invoiceNumber ? String(invoiceNumber).trim().toUpperCase() : null;
+    if (normalizedInvoiceNumber) {
+      const invoice = await Invoice.findOne({ invoiceNumber: normalizedInvoiceNumber })
+        .select("invoiceNumber memberId")
+        .lean();
+      if (!invoice) {
+        return res.status(404).json({ success: false, message: "Invoice tidak ditemukan" });
+      }
+      if (customerId && String(customerId) !== String(invoice.memberId)) {
+        return res.status(400).json({ success: false, message: "Customer harus sesuai dengan pemilik invoice" });
+      }
+      linkedCustomerId = invoice.memberId;
+    }
+
     const hasSplits = splitRows.length > 0;
 
     const txnData = {
@@ -1143,7 +1160,8 @@ export const createTransaction = async (req, res) => {
       categoryType: hasSplits ? null : categoryType,
       includeSalesTax,
       salesTaxId,
-      customerId,
+      customerId: linkedCustomerId,
+      invoiceNumber: normalizedInvoiceNumber,
       vendorId,
       notes,
       senderName,
@@ -1202,7 +1220,19 @@ export const updateTransaction = async (req, res) => {
     const categoryType = normalizeNullable(body.categoryType ?? body.category_type);
     const includeSalesTaxRaw = body.includeSalesTax ?? body.include_sales_tax;
     const salesTaxId = normalizeNullable(body.salesTaxId ?? body.sales_tax_id);
-    const customerId = normalizeNullable(body.customerId ?? body.customer_id);
+    const customerIdProvided = Object.prototype.hasOwnProperty.call(body, "customerId")
+      || Object.prototype.hasOwnProperty.call(body, "customer_id");
+    const invoiceNumberProvided = Object.prototype.hasOwnProperty.call(body, "invoiceNumber")
+      || Object.prototype.hasOwnProperty.call(body, "invoice_number");
+    const customerId = customerIdProvided
+      ? normalizeNullable(body.customerId ?? body.customer_id)
+      : txn.customerId;
+    const requestedInvoiceNumber = invoiceNumberProvided
+      ? normalizeNullable(body.invoiceNumber ?? body.invoice_number)
+      : txn.invoiceNumber;
+    const normalizedInvoiceNumber = requestedInvoiceNumber
+      ? String(requestedInvoiceNumber).trim().toUpperCase()
+      : null;
     const vendorId = normalizeNullable(body.vendorId ?? body.vendor_id);
     const notes = body.notes;
     const senderName = body.senderName ?? body.sender_name;
@@ -1216,6 +1246,28 @@ export const updateTransaction = async (req, res) => {
     }
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
       return res.status(400).json({ success: false, message: "Jumlah transaksi tidak valid" });
+    }
+
+    let linkedCustomerId = customerId;
+    const invoiceLinkChanged = normalizedInvoiceNumber !== (txn.invoiceNumber || null)
+      || (customerIdProvided && String(customerId || "") !== String(txn.customerId || ""));
+    if (txn.invoicePaymentId && invoiceLinkChanged) {
+      return res.status(409).json({
+        success: false,
+        message: "Customer dan invoice pada transaksi pembayaran invoice tidak dapat diubah di sini",
+      });
+    }
+    if (normalizedInvoiceNumber && invoiceLinkChanged) {
+      const invoice = await Invoice.findOne({ invoiceNumber: normalizedInvoiceNumber })
+        .select("invoiceNumber memberId")
+        .lean();
+      if (!invoice) {
+        return res.status(404).json({ success: false, message: "Invoice tidak ditemukan" });
+      }
+      if (customerIdProvided && customerId && String(customerId) !== String(invoice.memberId)) {
+        return res.status(400).json({ success: false, message: "Customer harus sesuai dengan pemilik invoice" });
+      }
+      linkedCustomerId = invoice.memberId;
     }
 
     const hasSplits = splitRows.length > 0;
@@ -1233,7 +1285,8 @@ export const updateTransaction = async (req, res) => {
       ? normalizeBooleanish(includeSalesTaxRaw, txn.includeSalesTax)
       : txn.includeSalesTax;
     txn.salesTaxId = salesTaxId;
-    txn.customerId = customerId;
+    txn.customerId = linkedCustomerId;
+    txn.invoiceNumber = normalizedInvoiceNumber;
     txn.vendorId = vendorId;
     txn.notes = notes !== undefined ? notes : txn.notes;
     txn.senderName = senderName !== undefined ? senderName : txn.senderName;

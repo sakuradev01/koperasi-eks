@@ -9,6 +9,7 @@ import {
   deleteInvoicePayment,
   exportAllInvoices,
   getAllInvoices,
+  getTransactionInvoiceOptions,
   getInvoiceByNumber,
   getInvoiceMeta,
   updateInvoicePayment,
@@ -56,6 +57,7 @@ const uploadPaymentAttachment = upload.fields([
 router.get("/meta", getInvoiceMeta);
 router.get("/validate-number", validateInvoiceNumber);
 router.get("/export", exportAllInvoices);
+router.get("/transaction-options", getTransactionInvoiceOptions);
 router.get("/", getAllInvoices);
 router.get("/:invoiceNumber", getInvoiceByNumber);
 router.post("/", createInvoice);
