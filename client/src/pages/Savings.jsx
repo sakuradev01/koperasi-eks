@@ -1423,41 +1423,41 @@ const Savings = () => {
 
       {/* Table */}
       <div className="bg-white rounded-lg shadow overflow-hidden border border-pink-100">
-        <div className="overflow-x-auto">
+        <div className="max-h-[70vh] overflow-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gradient-to-r from-pink-50 to-rose-50">
               <tr>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                   Tanggal Upload
                 </th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                   Tanggal Pembayaran
                 </th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky left-0 top-0 z-30 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider shadow-md">
                   Anggota
                 </th>
-                <th className="hidden md:table-cell px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 hidden bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider md:table-cell">
                   Produk
                 </th>
-                <th className="hidden lg:table-cell px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 hidden bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider lg:table-cell">
                   Periode
                 </th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                   Jumlah
                 </th>
-                <th className="hidden sm:table-cell px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 hidden bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider sm:table-cell">
                   Tipe
                 </th>
-                <th className="hidden lg:table-cell px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 hidden bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider lg:table-cell">
                   Keterangan
                 </th>
-                <th className="hidden md:table-cell px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 hidden bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider md:table-cell">
                   Bukti
                 </th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                   Status
                 </th>
-                <th className="px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
+                <th className="sticky top-0 z-20 bg-pink-50 px-3 sm:px-6 py-3 text-left text-xs font-medium text-pink-700 uppercase tracking-wider">
                   Aksi
                 </th>
               </tr>
@@ -1475,7 +1475,7 @@ const Savings = () => {
                       ? format(new Date(saving.paymentDate), "dd MMM yyyy", { locale: id })
                       : "-"}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                  <td className="sticky left-0 z-10 bg-white px-6 py-4 whitespace-nowrap text-sm text-gray-900 shadow-md">
                     {getMemberName(saving.memberId)}
                   </td>
                   <td className="hidden md:table-cell px-6 py-4 whitespace-nowrap text-sm text-gray-900">
