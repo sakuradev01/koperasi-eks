@@ -209,6 +209,14 @@
   margin-bottom: 14px;
 }
 
+.pl-tabs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
 .pl-tabs {
   display: inline-flex;
   gap: 4px;
@@ -231,6 +239,35 @@
 .pl-tab.active {
   background: #fff;
   box-shadow: 0 2px 8px rgba(30, 64, 175, 0.14);
+}
+
+.pl-details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.pl-details-actions button {
+  border: 1px solid #bfdbfe;
+  border-radius: 9px;
+  background: #fff;
+  color: #1e40af;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.pl-details-actions button:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.pl-details-actions button:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .pl-report-card {
@@ -484,6 +521,14 @@
     align-items: flex-start;
   }
 
+  .pl-tabs-toolbar {
+    flex-direction: column;
+  }
+
+  .pl-details-actions {
+    justify-content: center;
+  }
+
   .pl-filter-card {
     padding: 14px;
   }
@@ -527,6 +572,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .pl-export-btn,
+  .pl-details-actions button,
   .pl-submenu-chevron,
   .pl-submenu-header {
     transition: none;

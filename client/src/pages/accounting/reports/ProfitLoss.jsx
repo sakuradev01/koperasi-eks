@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   getProfitLossReport,
@@ -77,6 +77,7 @@ export default function ProfitLoss() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [payload, setPayload] = useState(null);
+  const submenuGroupElements = useRef(new Map());
 
   const [filters, setFilters] = useState({
     year: String(now.getFullYear()),
@@ -159,6 +160,12 @@ export default function ProfitLoss() {
     }));
   };
 
+  const setAllAccountGroupsOpen = (open) => {
+    submenuGroupElements.current.forEach((element) => {
+      element.open = open;
+    });
+  };
+
   const comparisonTotal = (section, account) => {
     if (!payload?.comparisonData) return undefined;
     const rows = payload.comparisonData[section]?.accounts || [];
@@ -233,7 +240,18 @@ export default function ProfitLoss() {
         : 0;
       const groupKey = group.submenu_id || group.submenu_name || sectionKey;
       return (
-        <details className="pl-submenu-group" key={`${sectionKey}-${groupKey}`}>
+        <details
+          className="pl-submenu-group"
+          key={`${sectionKey}-${groupKey}`}
+          ref={(element) => {
+            const elementKey = `${sectionKey}-${groupKey}`;
+            if (element) {
+              submenuGroupElements.current.set(elementKey, element);
+            } else {
+              submenuGroupElements.current.delete(elementKey);
+            }
+          }}
+        >
           <summary className="pl-report-row pl-submenu-header">
             <span className="pl-submenu-label">
               <span className="pl-submenu-chevron" aria-hidden="true" />
@@ -389,23 +407,35 @@ export default function ProfitLoss() {
       </div>
 
       <div className="pl-tabs-container">
-        <div className="pl-tabs" role="group" aria-label="Report view">
-          <button
-            type="button"
-            className={`pl-tab ${filters.view_mode === "summary" ? "active" : ""}`}
-            aria-pressed={filters.view_mode === "summary"}
-            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
-          >
-            Summary
-          </button>
-          <button
-            type="button"
-            className={`pl-tab ${filters.view_mode === "details" ? "active" : ""}`}
-            aria-pressed={filters.view_mode === "details"}
-            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
-          >
-            Details
-          </button>
+        <div className="pl-tabs-toolbar">
+          <div className="pl-tabs" role="group" aria-label="Report view">
+            <button
+              type="button"
+              className={`pl-tab ${filters.view_mode === "summary" ? "active" : ""}`}
+              aria-pressed={filters.view_mode === "summary"}
+              onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              className={`pl-tab ${filters.view_mode === "details" ? "active" : ""}`}
+              aria-pressed={filters.view_mode === "details"}
+              onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
+            >
+              Details
+            </button>
+          </div>
+          {filters.view_mode === "details" ? (
+            <div className="pl-details-actions" role="group" aria-label="Detail controls">
+              <button type="button" onClick={() => setAllAccountGroupsOpen(true)}>
+                Expand all
+              </button>
+              <button type="button" onClick={() => setAllAccountGroupsOpen(false)}>
+                Collapse all
+              </button>
+            </div>
+          ) : null}
         </div>
       </div>
 
