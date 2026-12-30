@@ -1,0 +1,399 @@
+.cf-content {
+  max-width: 1200px;
+}
+
+.cf-header {
+  align-items: flex-start;
+}
+
+.cf-period-label {
+  margin: 5px 0 0;
+  color: #1e3a8a;
+  font-size: 17px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-comparison-period {
+  margin: 4px 0 0;
+  color: #64748b;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-basis {
+  margin: 0 0 12px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.cf-error {
+  margin: 0 0 14px;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: #fef2f2;
+  color: #b91c1c;
+  padding: 10px 12px;
+  font-size: 13px;
+}
+
+.cf-stats-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.cf-stat-compare {
+  display: block;
+  margin-top: 5px;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-overview-card,
+.cf-cash-accounts {
+  margin: 0 0 18px;
+  overflow: hidden;
+  border: 1px solid #dbe3ed;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.cf-overview-card h2,
+.cf-cash-accounts h2 {
+  margin: 0;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #1e3a8a;
+  padding: 14px 18px;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.cf-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.cf-overview-grid > div {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 16px;
+}
+
+.cf-overview-grid > div + div {
+  border-left: 1px solid #e2e8f0;
+}
+
+.cf-overview-grid span {
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cf-overview-grid strong {
+  color: #0f172a;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-overview-grid small {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.cf-overview-grid .positive,
+.cf-cash-account-row .positive {
+  color: #059669;
+}
+
+.cf-overview-grid .negative,
+.cf-cash-account-row .negative,
+.cf-number.negative {
+  color: #dc2626;
+}
+
+.cf-data-note {
+  margin: 0 0 14px;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: #fffbeb;
+  color: #92400e;
+  padding: 11px 13px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.cf-activity-card {
+  margin-bottom: 18px;
+  overflow-x: auto;
+  border: 1px solid #dbe3ed;
+  border-radius: 14px;
+  background: #fff;
+}
+
+.cf-table-head,
+.cf-activity-total,
+.cf-detail-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(120px, 1fr));
+  gap: 12px;
+  align-items: center;
+  min-width: 730px;
+  padding: 13px 18px;
+}
+
+.cf-has-comparison .cf-table-head,
+.cf-has-comparison .cf-activity-total,
+.cf-has-comparison .cf-detail-row {
+  grid-template-columns: minmax(220px, 2fr) repeat(6, minmax(120px, 1fr));
+  min-width: 1120px;
+}
+
+.cf-table-head {
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.cf-table-head span:not(:first-child) {
+  text-align: right;
+}
+
+.cf-activity-section + .cf-activity-section {
+  border-top: 1px solid #e2e8f0;
+}
+
+.cf-activity-total {
+  background: #f1f5f9;
+  color: #0f172a;
+  font-size: 14px;
+}
+
+.cf-activity-total > strong {
+  font-weight: 800;
+}
+
+.cf-amounts {
+  display: contents;
+  color: #334155;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-number {
+  overflow: hidden;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 650;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cf-number.positive {
+  color: #059669;
+}
+
+.cf-number.cf-comparison-number {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.cf-submenu-group {
+  border-top: 1px solid #e2e8f0;
+}
+
+.cf-detail-row {
+  color: #334155;
+  font-size: 13px;
+}
+
+.cf-detail-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cf-submenu-header {
+  background: #fff;
+  color: #1e40af;
+  cursor: pointer;
+  font-weight: 750;
+}
+
+.cf-account-row {
+  border-top: 1px solid #f1f5f9;
+  background: #fff;
+}
+
+.cf-account-tree-header {
+  border-top: 1px solid #f1f5f9;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.cf-account-own-row {
+  border-top: 1px dashed #e2e8f0;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.cf-chevron {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin: 0 11px 1px 1px;
+  transform: rotate(-45deg);
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transition: transform 120ms ease;
+}
+
+details[open] > summary .cf-chevron {
+  transform: rotate(45deg);
+}
+
+.cf-account-code {
+  display: inline-block;
+  margin-right: 8px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-inactive {
+  display: inline-block;
+  margin-left: 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #64748b;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.cf-account-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.cf-account-link:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.cf-submenu-header:focus-visible,
+.cf-account-tree-header:focus-visible,
+.cf-account-link:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.cf-empty {
+  border-top: 1px solid #e2e8f0;
+  color: #64748b;
+  padding: 18px;
+  font-size: 13px;
+}
+
+.cf-cash-account-header,
+.cf-cash-account-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(3, minmax(120px, 1fr));
+  gap: 12px;
+  align-items: center;
+  padding: 12px 18px;
+}
+
+.cf-cash-account-header {
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.cf-cash-account-header span:not(:first-child),
+.cf-cash-account-row span:not(:first-child) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-cash-account-row {
+  border-top: 1px solid #e2e8f0;
+  color: #334155;
+  font-size: 13px;
+}
+
+.cf-cash-account-row span:first-child {
+  overflow-wrap: anywhere;
+}
+
+.cf-cash-account-row small {
+  display: block;
+  margin-bottom: 2px;
+  color: #64748b;
+}
+
+@media (max-width: 900px) {
+  .cf-overview-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .cf-overview-grid > div + div {
+    border-left: 0;
+  }
+
+  .cf-overview-grid > div:nth-child(even) {
+    border-left: 1px solid #e2e8f0;
+  }
+
+  .cf-overview-grid > div:nth-child(n + 3) {
+    border-top: 1px solid #e2e8f0;
+  }
+
+  .cf-cash-account-header,
+  .cf-cash-account-row {
+    min-width: 650px;
+  }
+
+  .cf-cash-accounts {
+    overflow-x: auto;
+  }
+}
+
+@media (max-width: 560px) {
+  .cf-header {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .cf-header .pl-export-btn {
+    align-self: flex-start;
+  }
+
+  .cf-stats-strip {
+    grid-template-columns: 1fr;
+  }
+
+  .cf-stats-strip .pl-stat-item + .pl-stat-item {
+    border-top: 1px solid #bfdbfe;
+  }
+
+  .cf-overview-grid > div {
+    padding: 13px;
+  }
+
+  .cf-overview-grid strong {
+    font-size: 14px;
+  }
+}

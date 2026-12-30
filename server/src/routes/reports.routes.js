@@ -6,6 +6,9 @@ import {
   getBalanceSheet,
   filterBalanceSheet,
   exportBalanceSheetCsv,
+  getCashFlow,
+  filterCashFlow,
+  exportCashFlowCsv,
   checkBalanceSheetSplits,
   getAccountTransactionsReport,
   filterAccountTransactionsReport,
@@ -32,6 +35,11 @@ router.get("/balance-sheet", getBalanceSheet);
 router.post("/balance-sheet/filter", filterBalanceSheet);
 router.get("/balance-sheet/export-csv", exportBalanceSheetCsv);
 router.get("/balance-sheet/check-splits", checkBalanceSheetSplits);
+
+// Cash Flow
+router.get("/cash-flow", getCashFlow);
+router.post("/cash-flow/filter", filterCashFlow);
+router.get("/cash-flow/export-csv", exportCashFlowCsv);
 
 // Account Transactions
 router.get("/account-transactions", getAccountTransactionsReport);

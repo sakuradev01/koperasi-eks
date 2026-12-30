@@ -31,6 +31,7 @@ import ReconciliationPage from "../pages/accounting/Reconciliation.jsx";
 import SalesTaxes from "../pages/accounting/SalesTaxes.jsx";
 import ProfitLoss from "../pages/accounting/reports/ProfitLoss.jsx";
 import BalanceSheet from "../pages/accounting/reports/BalanceSheet.jsx";
+import CashFlow from "../pages/accounting/reports/CashFlow.jsx";
 import AccountTransactions from "../pages/accounting/reports/AccountTransactions.jsx";
 import AgedReceivables from "../pages/accounting/reports/AgedReceivables.jsx";
 import SavingsWithdrawalAnalysis from "../pages/accounting/reports/SavingsWithdrawalAnalysis.jsx";
@@ -102,6 +103,7 @@ const router = createBrowserRouter(
         <Route path="/transactions/upload" element={<Transactions />} />
         <Route path="/reports/profit-loss" element={<ProfitLoss />} />
         <Route path="/reports/balance-sheet" element={<BalanceSheet />} />
+        <Route path="/reports/cash-flow" element={<CashFlow />} />
         <Route path="/reports/aged-receivables" element={<AgedReceivables />} />
         <Route path="/reports/savings-withdrawals" element={<SavingsWithdrawalAnalysis />} />
         <Route

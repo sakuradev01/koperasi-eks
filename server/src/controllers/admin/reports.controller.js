@@ -25,6 +25,7 @@ import {
   resolveProfitLossPeriod,
   roundReportMoney,
 } from "../../utils/accountingReportMath.js";
+import { buildCashFlowData } from "../../utils/cashFlowReport.js";
 
 const COGS_SUBMENUS = new Set(["Cost of Goods Sold", "COGS", "Direct Costs", "Cost of Sales"]);
 const CASH_ASSET_SUBMENUS = new Set(["Cash and Bank", "Cash on Hand", "Bank Accounts", "Money in Transit"]);
@@ -2094,6 +2095,68 @@ const comparePeriod = options.compare_period || options.comparePeriod || "custom
   });
 }
 
+async function buildCashFlowPayload(options = {}) {
+  const now = new Date();
+  const period = resolveProfitLossPeriod(options, now);
+  const { startDate, endDate } = period;
+  const compareEnabled = normalizeBooleanFlag(options.compare_enabled ?? options.compareEnabled, false);
+  const comparePeriod = options.compare_period || options.comparePeriod || "previous_period";
+  const compareStartDate = options.compare_start_date || options.compareStartDate || "";
+  const compareEndDate = options.compare_end_date || options.compareEndDate || "";
+  const viewMode = (options.view_mode || options.viewMode) === "details" ? "details" : "summary";
+
+  let comparisonDates = null;
+  let comparisonRange = null;
+  if (compareEnabled) {
+    if (comparePeriod === "custom") {
+      if (!compareStartDate || !compareEndDate) {
+        throw new RangeError("Comparison start and end dates are both required.");
+      }
+      comparisonRange = resolveProfitLossPeriod({
+        start_date: compareStartDate,
+        end_date: compareEndDate,
+      }, now);
+    } else {
+      const dates = getComparisonDates(startDate, endDate, comparePeriod);
+      comparisonRange = resolveProfitLossPeriod({
+        start_date: dates.start,
+        end_date: dates.end,
+      }, now);
+    }
+    comparisonDates = {
+      start: comparisonRange.startDateText,
+      end: comparisonRange.endDateText,
+    };
+  }
+
+  const availableYears = await getAvailableYears();
+  const coaContext = await loadCoaContext();
+  const transactionsContext = await loadReportLedgerContext(
+    maxReportDate(endDate, comparisonRange?.endDate),
+    coaContext,
+  );
+  const reportData = buildCashFlowData(startDate, endDate, coaContext, transactionsContext);
+  const comparisonData = comparisonRange
+    ? buildCashFlowData(comparisonRange.startDate, comparisonRange.endDate, coaContext, transactionsContext)
+    : null;
+
+  return {
+    title: "Cash Flow",
+    year: period.year,
+    startDate: period.startDateText,
+    endDate: period.endDateText,
+    compareEnabled,
+    comparePeriod,
+    compareStartDate,
+    compareEndDate,
+    comparisonDates,
+    availableYears,
+    reportData,
+    comparisonData,
+    viewMode,
+  };
+}
+
 async function buildAccountTransactionsPayload(options = {}) {
   const now = new Date();
   const yearDefault = now.getFullYear();
@@ -2230,6 +2293,124 @@ export function buildProfitLossCsvRows(payload) {
   return rows;
 }
 
+function buildCashFlowCsvRows(payload) {
+  const rows = [
+    ["Cash Flow"],
+    [`Period: ${payload.startDate} to ${payload.endDate}`],
+  ];
+  if (payload.comparisonDates) {
+    rows.push([`Compare: ${payload.comparisonDates.start} to ${payload.comparisonDates.end}`]);
+  }
+  rows.push([""]);
+  rows.push([
+    "Section",
+    "Account",
+    "Current Cash Inflow",
+    "Current Cash Outflow",
+    "Current Net",
+    ...(payload.comparisonData
+      ? ["Comparison Cash Inflow", "Comparison Cash Outflow", "Comparison Net"]
+      : []),
+  ]);
+
+  const comparisonActivityMap = new Map(
+    (payload.comparisonData?.activities || []).map((activity) => [activity.key, activity]),
+  );
+  const appendFlow = (section, name, current, comparison) => {
+    rows.push([
+      section,
+      name,
+      Number(current?.inflow || 0).toFixed(2),
+      Number(current?.outflow || 0).toFixed(2),
+      Number(current?.total || 0).toFixed(2),
+      ...(payload.comparisonData
+        ? [
+          Number(comparison?.inflow || 0).toFixed(2),
+          Number(comparison?.outflow || 0).toFixed(2),
+          Number(comparison?.total || 0).toFixed(2),
+        ]
+        : []),
+    ]);
+  };
+
+  const current = payload.reportData;
+  const prior = payload.comparisonData;
+  appendFlow("Overview", "Starting Balance", { inflow: current.starting_balance, outflow: 0, total: current.starting_balance }, prior && { inflow: prior.starting_balance, outflow: 0, total: prior.starting_balance });
+  appendFlow("Overview", "Gross Cash Inflow", { inflow: current.gross_cash_inflow, outflow: 0, total: current.gross_cash_inflow }, prior && { inflow: prior.gross_cash_inflow, outflow: 0, total: prior.gross_cash_inflow });
+  appendFlow("Overview", "Gross Cash Outflow", { inflow: 0, outflow: current.gross_cash_outflow, total: -current.gross_cash_outflow }, prior && { inflow: 0, outflow: prior.gross_cash_outflow, total: -prior.gross_cash_outflow });
+  appendFlow("Overview", "Net Cash Change", { inflow: current.net_cash_change, outflow: 0, total: current.net_cash_change }, prior && { inflow: prior.net_cash_change, outflow: 0, total: prior.net_cash_change });
+  appendFlow("Overview", "Ending Balance", { inflow: current.ending_balance, outflow: 0, total: current.ending_balance }, prior && { inflow: prior.ending_balance, outflow: 0, total: prior.ending_balance });
+
+  for (const activity of current.activities || []) {
+    const comparedActivity = comparisonActivityMap.get(activity.key);
+    appendFlow(activity.label, `Total ${activity.label}`, activity, comparedActivity);
+    const currentGroups = new Map((activity.grouped || []).map((group) => [
+      String(group.submenu_id || group.submenu_name), group,
+    ]));
+    const comparedGroups = new Map((comparedActivity?.grouped || []).map((group) => [
+      String(group.submenu_id || group.submenu_name), group,
+    ]));
+    const groupKeys = new Set([...currentGroups.keys(), ...comparedGroups.keys()]);
+    for (const key of groupKeys) {
+      const group = currentGroups.get(key) || {
+        ...(comparedGroups.get(key) || {}),
+        inflow: 0,
+        outflow: 0,
+        total: 0,
+        accounts: [],
+      };
+      const groupKey = String(group.submenu_id || group.submenu_name);
+      const comparedGroup = comparedGroups.get(groupKey);
+      appendFlow(`  ${activity.label}`, group.submenu_name, group, comparedGroup);
+      const currentAccounts = new Map((group.accounts || []).map((account) => [
+        `${account.category_type}:${account.category_id || account.id}`, account,
+      ]));
+      const comparedAccounts = new Map((comparedGroup?.accounts || []).map((account) => [
+        `${account.category_type}:${account.category_id || account.id}`,
+        account,
+      ]));
+      for (const accountKey of new Set([...currentAccounts.keys(), ...comparedAccounts.keys()])) {
+        const account = currentAccounts.get(accountKey) || {
+          ...(comparedAccounts.get(accountKey) || {}),
+          inflow: 0,
+          outflow: 0,
+          total: 0,
+        };
+        appendFlow(`    ${group.submenu_name}`, account.account_name, account, comparedAccounts.get(accountKey));
+      }
+    }
+  }
+
+  rows.push([""]);
+  rows.push([
+    "Cash and Bank Accounts",
+    "Account",
+    "Starting Balance",
+    "Ending Balance",
+    "Net Cash Change",
+    ...(payload.comparisonData ? ["Comparison Starting Balance", "Comparison Ending Balance", "Comparison Net Cash Change"] : []),
+  ]);
+  const comparedCashAccounts = new Map((payload.comparisonData?.cash_accounts || []).map((account) => [String(account.id), account]));
+  for (const account of current.cash_accounts || []) {
+    const comparedAccount = comparedCashAccounts.get(String(account.id));
+    rows.push([
+      account.submenu_name,
+      account.account_name,
+      Number(account.starting_balance || 0).toFixed(2),
+      Number(account.ending_balance || 0).toFixed(2),
+      Number(account.net_cash_change || 0).toFixed(2),
+      ...(payload.comparisonData
+        ? [
+          Number(comparedAccount?.starting_balance || 0).toFixed(2),
+          Number(comparedAccount?.ending_balance || 0).toFixed(2),
+          Number(comparedAccount?.net_cash_change || 0).toFixed(2),
+        ]
+        : []),
+    ]);
+  }
+  return rows;
+}
+
 function buildAccountTransactionsCsvRows(payload) {
   const rows = [];
   const hasCustomerFilter = String(payload.contactFilter || "").startsWith("customer_");
@@ -2362,6 +2543,34 @@ export const exportProfitLossCsv = async (req, res) => {
     const payload = await buildProfitLossPayload(req.query || {});
     const filename = `profit_loss_${formatYmd(new Date())}.csv`;
     sendCsv(res, filename, buildProfitLossCsvRows(payload));
+  } catch (error) {
+    respondReportError(res, error);
+  }
+};
+
+export const getCashFlow = async (req, res) => {
+  try {
+    const payload = await buildCashFlowPayload(req.query || {});
+    res.status(200).json({ success: true, data: payload });
+  } catch (error) {
+    respondReportError(res, error);
+  }
+};
+
+export const filterCashFlow = async (req, res) => {
+  try {
+    const payload = await buildCashFlowPayload(req.body || {});
+    res.status(200).json({ success: true, data: payload });
+  } catch (error) {
+    respondReportError(res, error);
+  }
+};
+
+export const exportCashFlowCsv = async (req, res) => {
+  try {
+    const payload = await buildCashFlowPayload(req.query || {});
+    const filename = `cash_flow_${formatYmd(new Date())}.csv`;
+    sendCsv(res, filename, buildCashFlowCsvRows(payload));
   } catch (error) {
     respondReportError(res, error);
   }

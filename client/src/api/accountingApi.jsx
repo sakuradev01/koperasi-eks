@@ -175,6 +175,24 @@ export const exportBalanceSheetCsv = async (params = {}) => {
   return res;
 };
 
+export const getCashFlowReport = async (params = {}) => {
+  const res = await api.get("/reports/cash-flow", { params });
+  return res.data;
+};
+
+export const filterCashFlowReport = async (payload = {}) => {
+  const res = await api.post("/reports/cash-flow/filter", payload);
+  return res.data;
+};
+
+export const exportCashFlowCsv = async (params = {}) => {
+  const res = await api.get("/reports/cash-flow/export-csv", {
+    params,
+    responseType: "blob",
+  });
+  return res;
+};
+
 export const checkBalanceSheetSplitIssues = async () => {
   const res = await api.get("/reports/balance-sheet/check-splits");
   return res.data;

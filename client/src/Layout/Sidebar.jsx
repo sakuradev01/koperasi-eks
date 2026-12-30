@@ -235,6 +235,11 @@ const menuItems = [
         permissionKey: "reports",
       },
       {
+        title: "Cash Flow",
+        path: "/reports/cash-flow",
+        permissionKey: "reports",
+      },
+      {
         title: "Ages Receivable",
         path: "/reports/aged-receivables",
         permissionKey: "reports",
