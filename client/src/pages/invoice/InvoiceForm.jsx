@@ -299,7 +299,7 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
     setTooltipPosition(null);
     setHoveredProduct({
       product,
-      anchor: { top: rect.top, right: rect.right },
+      anchor: { top: rect.top, left: rect.left },
     });
   };
 
@@ -317,10 +317,7 @@ function ProductCombobox({ products, value, onSelect, onClear }) {
     const margin = 12;
     const width = tooltip?.offsetWidth || Math.min(420, window.innerWidth - margin * 2);
     const height = tooltip?.offsetHeight || 320;
-    const showOnRight = window.innerWidth - hoveredProduct.anchor.right >= width + 20;
-    const left = showOnRight
-      ? hoveredProduct.anchor.right + 12
-      : Math.max(margin, hoveredProduct.anchor.right - width - 12);
+    const left = Math.max(margin, hoveredProduct.anchor.left - width - 12);
     const top = Math.max(
       margin,
       Math.min(hoveredProduct.anchor.top, window.innerHeight - height - margin),
