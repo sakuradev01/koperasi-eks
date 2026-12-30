@@ -142,6 +142,14 @@
   background: #dbeafe;
   border-radius: 10px;
   padding: 4px;
+}
+
+.bs-tabs-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   margin-bottom: 12px;
 }
 
@@ -159,6 +167,36 @@
 .bs-tab.active {
   background: #fff;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
+}
+
+.bs-details-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.bs-details-actions button {
+  border: 1px solid #bfdbfe;
+  border-radius: 8px;
+  background: #fff;
+  color: #1e40af;
+  padding: 7px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.bs-details-actions button:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+}
+
+.bs-details-actions button:focus-visible,
+.bs-tab:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .bs-report-card {
@@ -201,9 +239,73 @@
   font-weight: 800;
 }
 
-.bs-report-row.sub-item {
-  padding-left: 30px;
+.bs-submenu-group {
+  border-top: 1px solid #e6e8ef;
+}
+
+.bs-submenu-header {
+  border-top: 0;
+  background: #fff;
+  color: #334155;
+  cursor: pointer;
+  list-style: none;
+  transition: background 140ms ease;
+}
+
+.bs-submenu-header:hover {
+  background: #f8fafc;
+}
+
+.bs-submenu-header::-webkit-details-marker {
+  display: none;
+}
+
+.bs-submenu-header::marker {
+  content: "";
+}
+
+.bs-submenu-header:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -3px;
+}
+
+.bs-submenu-label {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  color: #1e40af;
+  font-weight: 700;
+}
+
+.bs-submenu-chevron {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-right: 2px solid #64748b;
+  border-bottom: 2px solid #64748b;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+
+.bs-submenu-group[open] .bs-submenu-chevron {
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.bs-report-row.bs-account-row {
+  padding-left: 48px;
   color: #475569;
+}
+
+.bs-account-name {
+  min-width: 0;
+}
+
+.bs-account-code {
+  margin-right: 8px;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 700;
 }
 
 .bs-amount {
@@ -365,5 +467,21 @@
   .bs-report-row {
     grid-template-columns: 1.4fr 1fr;
     font-size: 12px;
+  }
+
+  .bs-tabs-toolbar {
+    flex-direction: column;
+  }
+
+  .bs-details-actions {
+    justify-content: center;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-details-actions button,
+  .bs-submenu-chevron,
+  .bs-submenu-header {
+    transition: none;
   }
 }

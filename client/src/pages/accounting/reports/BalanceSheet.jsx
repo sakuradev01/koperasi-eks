@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import {
   getBalanceSheetReport,
@@ -49,6 +49,7 @@ export default function BalanceSheet() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [payload, setPayload] = useState(null);
+  const submenuGroupElements = useRef(new Map());
 
   const [filters, setFilters] = useState({
     year: String(now.getFullYear()),
@@ -147,6 +148,70 @@ export default function BalanceSheet() {
     ];
   }, [payload]);
 
+  const setAllAccountGroupsOpen = (open) => {
+    submenuGroupElements.current.forEach((element) => {
+      element.open = open;
+    });
+  };
+
+  const renderCategoryAccounts = (sectionKey, categoryName, category) => {
+    const groups = new Map();
+    for (const account of category.accounts || []) {
+      if (Math.abs(Number(account.balance || 0)) < 0.01) continue;
+      const submenuName = account.category_type === "master"
+        ? categoryName
+        : account.submenu_name || categoryName;
+      const groupKey = String(submenuName || "Uncategorized");
+      const group = groups.get(groupKey) || { name: submenuName || "Uncategorized", accounts: [] };
+      group.accounts.push(account);
+      groups.set(groupKey, group);
+    }
+
+    return [...groups.entries()].map(([groupKey, group]) => {
+      const groupTotal = group.accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0);
+      const elementKey = `${sectionKey}-${categoryName}-${groupKey}`;
+      return (
+        <details
+          className="bs-submenu-group"
+          key={elementKey}
+          ref={(element) => {
+            if (element) {
+              submenuGroupElements.current.set(elementKey, element);
+            } else {
+              submenuGroupElements.current.delete(elementKey);
+            }
+          }}
+        >
+          <summary className="bs-report-row bs-submenu-header">
+            <span className="bs-submenu-label">
+              <span className="bs-submenu-chevron" aria-hidden="true" />
+              {group.name}
+            </span>
+            <span className="bs-amount">{formatSignedMoney(groupTotal)}</span>
+          </summary>
+          {group.accounts.map((account) => {
+            const accountLink = account.is_calculated
+              ? account.link || "#"
+              : buildBalanceSheetTransactionHref(account, payload.asOfDate);
+            return (
+              <div key={account.id} className="bs-report-row bs-account-row">
+                <span className="bs-account-name">
+                  <a className="bs-link" href={accountLink} target="_blank" rel="noreferrer">
+                    {account.account_code ? (
+                      <span className="bs-account-code">{account.account_code}</span>
+                    ) : null}
+                    {account.account_name}
+                  </a>
+                </span>
+                <span className="bs-amount">{formatSignedMoney(account.balance)}</span>
+              </div>
+            );
+          })}
+        </details>
+      );
+    });
+  };
+
   if (loading) {
     return <div className="p-6 text-sm text-gray-500">Loading Balance Sheet report...</div>;
   }
@@ -224,21 +289,35 @@ export default function BalanceSheet() {
           ))}
         </div>
 
-        <div className="bs-tabs">
-          <button
-            type="button"
-            className={`bs-tab ${filters.view_mode === "summary" ? "active" : ""}`}
-            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
-          >
-            Summary
-          </button>
-          <button
-            type="button"
-            className={`bs-tab ${filters.view_mode === "details" ? "active" : ""}`}
-            onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
-          >
-            Details
-          </button>
+        <div className="bs-tabs-toolbar">
+          <div className="bs-tabs" role="group" aria-label="Report view">
+            <button
+              type="button"
+              className={`bs-tab ${filters.view_mode === "summary" ? "active" : ""}`}
+              aria-pressed={filters.view_mode === "summary"}
+              onClick={() => setFilters((prev) => ({ ...prev, view_mode: "summary" }))}
+            >
+              Summary
+            </button>
+            <button
+              type="button"
+              className={`bs-tab ${filters.view_mode === "details" ? "active" : ""}`}
+              aria-pressed={filters.view_mode === "details"}
+              onClick={() => setFilters((prev) => ({ ...prev, view_mode: "details" }))}
+            >
+              Details
+            </button>
+          </div>
+          {filters.view_mode === "details" ? (
+            <div className="bs-details-actions" role="group" aria-label="Detail controls">
+              <button type="button" onClick={() => setAllAccountGroupsOpen(true)}>
+                Expand all
+              </button>
+              <button type="button" onClick={() => setAllAccountGroupsOpen(false)}>
+                Collapse all
+              </button>
+            </div>
+          ) : null}
         </div>
 
         <div className="bs-report-card">
@@ -254,24 +333,7 @@ export default function BalanceSheet() {
           {Object.entries(reportData.assets.categories || {}).map(([categoryName, category]) => (
             <div key={`asset-${categoryName}`}>
               {filters.view_mode === "details"
-                ? (category.accounts || []).map((account) => {
-                  if ((account.balance || 0) === 0) return null;
-                  return (
-                    <div key={account.id} className="bs-report-row sub-item">
-                      <span>
-                        <a
-                          className="bs-link"
-                          href={buildBalanceSheetTransactionHref(account, payload.asOfDate)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {account.account_name}
-                        </a>
-                      </span>
-                      <span className="bs-amount">{formatSignedMoney(account.balance)}</span>
-                    </div>
-                  );
-                })
+                ? renderCategoryAccounts("assets", categoryName, category)
                 : null}
               <div className="bs-report-row">
                 <span>Total {categoryName}</span>
@@ -291,24 +353,7 @@ export default function BalanceSheet() {
           {Object.entries(reportData.liabilities.categories || {}).map(([categoryName, category]) => (
             <div key={`liability-${categoryName}`}>
               {filters.view_mode === "details"
-                ? (category.accounts || []).map((account) => {
-                  if ((account.balance || 0) === 0) return null;
-                  return (
-                    <div key={account.id} className="bs-report-row sub-item">
-                      <span>
-                        <a
-                          className="bs-link"
-                          href={buildBalanceSheetTransactionHref(account, payload.asOfDate)}
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          {account.account_name}
-                        </a>
-                      </span>
-                      <span className="bs-amount">{formatSignedMoney(account.balance)}</span>
-                    </div>
-                  );
-                })
+                ? renderCategoryAccounts("liabilities", categoryName, category)
                 : null}
               <div className="bs-report-row">
                 <span>Total {categoryName}</span>
@@ -328,22 +373,7 @@ export default function BalanceSheet() {
           {Object.entries(reportData.equity.categories || {}).map(([categoryName, category]) => (
             <div key={`equity-${categoryName}`}>
               {filters.view_mode === "details"
-                ? (category.accounts || []).map((account) => {
-                  if ((account.balance || 0) === 0) return null;
-                  const accountLink = account.is_calculated
-                    ? account.link || "#"
-                    : buildBalanceSheetTransactionHref(account, payload.asOfDate);
-                  return (
-                    <div key={account.id} className="bs-report-row sub-item">
-                      <span>
-                        <a className="bs-link" href={accountLink} target="_blank" rel="noreferrer">
-                          {account.account_name}
-                        </a>
-                      </span>
-                      <span className="bs-amount">{formatSignedMoney(account.balance)}</span>
-                    </div>
-                  );
-                })
+                ? renderCategoryAccounts("equity", categoryName, category)
                 : null}
               <div className="bs-report-row">
                 <span>Total {categoryName}</span>
