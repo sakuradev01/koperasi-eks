@@ -433,6 +433,40 @@
   transform: rotate(45deg) translateY(-2px);
 }
 
+.pl-account-tree-group {
+  border-top: 1px solid #f1f5f9;
+}
+
+.pl-account-tree-header {
+  border-top: 0;
+  background: #f8fafc;
+  color: #334155;
+  cursor: pointer;
+  list-style: none;
+}
+
+.pl-account-tree-header::-webkit-details-marker {
+  display: none;
+}
+
+.pl-account-tree-header::marker {
+  content: "";
+}
+
+.pl-account-tree-header:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -3px;
+}
+
+.pl-account-tree-group[open] .pl-submenu-chevron {
+  transform: rotate(45deg) translateY(-2px);
+}
+
+.pl-account-own-row {
+  color: #64748b;
+  font-size: 13px;
+}
+
 .pl-report-row.pl-account-row {
   padding-left: 54px;
   color: #475569;
@@ -574,6 +608,7 @@
   .pl-export-btn,
   .pl-details-actions button,
   .pl-submenu-chevron,
+  .pl-account-tree-header,
   .pl-submenu-header {
     transition: none;
   }

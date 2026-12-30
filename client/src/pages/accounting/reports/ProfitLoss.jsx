@@ -6,6 +6,7 @@ import {
   exportProfitLossCsv,
 } from "../../../api/accountingApi";
 import { buildProfitLossTransactionHref } from "../../../utils/accountingReportLinks.js";
+import { buildAccountHierarchy, getAccountHierarchyTotal } from "../../../utils/accountHierarchy.js";
 import "./profit-loss.css";
 
 function toDateInputValue(date) {
@@ -77,7 +78,7 @@ export default function ProfitLoss() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [payload, setPayload] = useState(null);
-  const submenuGroupElements = useRef(new Map());
+  const expandableGroupElements = useRef(new Map());
 
   const [filters, setFilters] = useState({
     year: String(now.getFullYear()),
@@ -161,7 +162,7 @@ export default function ProfitLoss() {
   };
 
   const setAllAccountGroupsOpen = (open) => {
-    submenuGroupElements.current.forEach((element) => {
+    expandableGroupElements.current.forEach((element) => {
       element.open = open;
     });
   };
@@ -239,6 +240,90 @@ export default function ProfitLoss() {
         ? visibleAccounts.reduce((sum, account) => sum + Number(comparisonTotal(sectionKey, account) || 0), 0)
         : 0;
       const groupKey = group.submenu_id || group.submenu_name || sectionKey;
+      const renderAccountNode = (node, depth = 0) => {
+        const account = node.account;
+        const accountComparison = comparisonTotal(sectionKey, account) || 0;
+        const accountTotal = Number(account.total || 0);
+        const compareTotal = comparisonEnabled ? Number(accountComparison) : 0;
+        const children = node.children
+          .map((child) => renderAccountNode(child, depth + 1))
+          .filter(Boolean);
+        const hasVisibleAmount = Math.abs(accountTotal) >= 0.01 || Math.abs(compareTotal) >= 0.01;
+        if (!children.length && !hasVisibleAmount) return null;
+
+        const rowPadding = `${54 + depth * 22}px`;
+        const accountHref = buildProfitLossTransactionHref(account, payload.startDate, payload.endDate);
+        const accountLabel = (
+          <>
+            {account.account_code ? (
+              <span className="pl-account-code">{account.account_code}</span>
+            ) : null}
+            {account.account_name}
+            {account.is_active === false ? (
+              <span className="pl-inactive-badge">Inactive</span>
+            ) : null}
+          </>
+        );
+
+        if (!node.children.length) {
+          return (
+            <div
+              className="pl-report-row pl-account-row"
+              key={account.id}
+              style={{ paddingLeft: rowPadding }}
+            >
+              <span className="pl-account-name">
+                <a className="pl-link" href={accountHref} target="_blank" rel="noreferrer">
+                  {accountLabel}
+                </a>
+              </span>
+              <span className="pl-amount">{formatMoney(accountTotal)}</span>
+              {renderComparisonColumns(accountTotal, accountComparison)}
+            </div>
+          );
+        }
+
+        const parentTotal = getAccountHierarchyTotal(node, (item) => item.total);
+        const compareParentTotal = comparisonEnabled
+          ? getAccountHierarchyTotal(node, (item) => comparisonTotal(sectionKey, item))
+          : 0;
+        const elementKey = `account-${sectionKey}-${account.id}`;
+        return (
+          <details
+            className="pl-account-tree-group"
+            key={account.id}
+            ref={(element) => {
+              if (element) expandableGroupElements.current.set(elementKey, element);
+              else expandableGroupElements.current.delete(elementKey);
+            }}
+          >
+            <summary className="pl-report-row pl-account-tree-header" style={{ paddingLeft: rowPadding }}>
+              <span className="pl-submenu-label">
+                <span className="pl-submenu-chevron" aria-hidden="true" />
+                {accountLabel}
+              </span>
+              <span className="pl-amount">{formatMoney(parentTotal)}</span>
+              {renderComparisonColumns(parentTotal, compareParentTotal)}
+            </summary>
+            {hasVisibleAmount ? (
+              <div
+                className="pl-report-row pl-account-row pl-account-own-row"
+                style={{ paddingLeft: `${76 + depth * 22}px` }}
+              >
+                <span className="pl-account-name">
+                  <a className="pl-link" href={accountHref} target="_blank" rel="noreferrer">
+                    Saldo langsung — {accountLabel}
+                  </a>
+                </span>
+                <span className="pl-amount">{formatMoney(accountTotal)}</span>
+                {renderComparisonColumns(accountTotal, accountComparison)}
+              </div>
+            ) : null}
+            {children}
+          </details>
+        );
+      };
+      const accountTree = buildAccountHierarchy(group.accounts || []);
       return (
         <details
           className="pl-submenu-group"
@@ -246,9 +331,9 @@ export default function ProfitLoss() {
           ref={(element) => {
             const elementKey = `${sectionKey}-${groupKey}`;
             if (element) {
-              submenuGroupElements.current.set(elementKey, element);
+              expandableGroupElements.current.set(elementKey, element);
             } else {
-              submenuGroupElements.current.delete(elementKey);
+              expandableGroupElements.current.delete(elementKey);
             }
           }}
         >
@@ -260,31 +345,7 @@ export default function ProfitLoss() {
             <span className="pl-amount">{formatMoney(groupTotal)}</span>
             {renderComparisonColumns(groupTotal, comparisonGroupTotal)}
           </summary>
-          {visibleAccounts.map((account) => {
-            const accountComparison = comparisonTotal(sectionKey, account) || 0;
-            return (
-              <div className="pl-report-row pl-account-row" key={account.id}>
-                <span className="pl-account-name">
-                  <a
-                    className="pl-link"
-                    href={buildProfitLossTransactionHref(account, payload.startDate, payload.endDate)}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {account.account_code ? (
-                      <span className="pl-account-code">{account.account_code}</span>
-                    ) : null}
-                    {account.account_name}
-                    {account.is_active === false ? (
-                      <span className="pl-inactive-badge">Inactive</span>
-                    ) : null}
-                  </a>
-                </span>
-                <span className="pl-amount">{formatMoney(account.total)}</span>
-                {renderComparisonColumns(account.total, accountComparison)}
-              </div>
-            );
-          })}
+          {accountTree.map((node) => renderAccountNode(node))}
         </details>
       );
     });

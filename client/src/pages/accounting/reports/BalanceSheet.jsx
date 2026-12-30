@@ -7,6 +7,7 @@ import {
   checkBalanceSheetSplitIssues,
 } from "../../../api/accountingApi";
 import { buildBalanceSheetTransactionHref } from "../../../utils/accountingReportLinks.js";
+import { buildAccountHierarchy, getAccountHierarchyTotal } from "../../../utils/accountHierarchy.js";
 import "./balance-sheet.css";
 
 function toDateInputValue(date) {
@@ -49,7 +50,7 @@ export default function BalanceSheet() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [payload, setPayload] = useState(null);
-  const submenuGroupElements = useRef(new Map());
+  const expandableGroupElements = useRef(new Map());
 
   const [filters, setFilters] = useState({
     year: String(now.getFullYear()),
@@ -149,7 +150,7 @@ export default function BalanceSheet() {
   }, [payload]);
 
   const setAllAccountGroupsOpen = (open) => {
-    submenuGroupElements.current.forEach((element) => {
+    expandableGroupElements.current.forEach((element) => {
       element.open = open;
     });
   };
@@ -157,7 +158,6 @@ export default function BalanceSheet() {
   const renderCategoryAccounts = (sectionKey, categoryName, category) => {
     const groups = new Map();
     for (const account of category.accounts || []) {
-      if (Math.abs(Number(account.balance || 0)) < 0.01) continue;
       const submenuName = account.category_type === "master"
         ? categoryName
         : account.submenu_name || categoryName;
@@ -169,16 +169,91 @@ export default function BalanceSheet() {
 
     return [...groups.entries()].map(([groupKey, group]) => {
       const groupTotal = group.accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0);
+      if (!group.accounts.some((account) => Math.abs(Number(account.balance || 0)) >= 0.01)) return null;
       const elementKey = `${sectionKey}-${categoryName}-${groupKey}`;
+      const renderAccountNode = (node, depth = 0) => {
+        const account = node.account;
+        const accountBalance = Number(account.balance || 0);
+        const children = node.children
+          .map((child) => renderAccountNode(child, depth + 1))
+          .filter(Boolean);
+        if (!children.length && Math.abs(accountBalance) < 0.01) return null;
+
+        const accountLink = account.is_calculated
+          ? account.link || "#"
+          : buildBalanceSheetTransactionHref(account, payload.asOfDate);
+        const accountLabel = (
+          <>
+            {account.account_code ? (
+              <span className="bs-account-code">{account.account_code}</span>
+            ) : null}
+            {account.account_name}
+          </>
+        );
+        const rowPadding = `${48 + depth * 22}px`;
+
+        if (!node.children.length) {
+          return (
+            <div
+              key={account.id}
+              className="bs-report-row bs-account-row"
+              style={{ paddingLeft: rowPadding }}
+            >
+              <span className="bs-account-name">
+                <a className="bs-link" href={accountLink} target="_blank" rel="noreferrer">
+                  {accountLabel}
+                </a>
+              </span>
+              <span className="bs-amount">{formatSignedMoney(accountBalance)}</span>
+            </div>
+          );
+        }
+
+        const parentBalance = getAccountHierarchyTotal(node, (item) => item.balance);
+        const parentKey = `account-${sectionKey}-${categoryName}-${account.id}`;
+        return (
+          <details
+            key={account.id}
+            className="bs-account-tree-group"
+            ref={(element) => {
+              if (element) expandableGroupElements.current.set(parentKey, element);
+              else expandableGroupElements.current.delete(parentKey);
+            }}
+          >
+            <summary className="bs-report-row bs-account-tree-header" style={{ paddingLeft: rowPadding }}>
+              <span className="bs-submenu-label">
+                <span className="bs-submenu-chevron" aria-hidden="true" />
+                {accountLabel}
+              </span>
+              <span className="bs-amount">{formatSignedMoney(parentBalance)}</span>
+            </summary>
+            {Math.abs(accountBalance) >= 0.01 ? (
+              <div
+                className="bs-report-row bs-account-row bs-account-own-row"
+                style={{ paddingLeft: `${70 + depth * 22}px` }}
+              >
+                <span className="bs-account-name">
+                  <a className="bs-link" href={accountLink} target="_blank" rel="noreferrer">
+                    Saldo langsung — {accountLabel}
+                  </a>
+                </span>
+                <span className="bs-amount">{formatSignedMoney(accountBalance)}</span>
+              </div>
+            ) : null}
+            {children}
+          </details>
+        );
+      };
+      const accountTree = buildAccountHierarchy(group.accounts);
       return (
         <details
           className="bs-submenu-group"
           key={elementKey}
           ref={(element) => {
             if (element) {
-              submenuGroupElements.current.set(elementKey, element);
+              expandableGroupElements.current.set(elementKey, element);
             } else {
-              submenuGroupElements.current.delete(elementKey);
+              expandableGroupElements.current.delete(elementKey);
             }
           }}
         >
@@ -189,24 +264,7 @@ export default function BalanceSheet() {
             </span>
             <span className="bs-amount">{formatSignedMoney(groupTotal)}</span>
           </summary>
-          {group.accounts.map((account) => {
-            const accountLink = account.is_calculated
-              ? account.link || "#"
-              : buildBalanceSheetTransactionHref(account, payload.asOfDate);
-            return (
-              <div key={account.id} className="bs-report-row bs-account-row">
-                <span className="bs-account-name">
-                  <a className="bs-link" href={accountLink} target="_blank" rel="noreferrer">
-                    {account.account_code ? (
-                      <span className="bs-account-code">{account.account_code}</span>
-                    ) : null}
-                    {account.account_name}
-                  </a>
-                </span>
-                <span className="bs-amount">{formatSignedMoney(account.balance)}</span>
-              </div>
-            );
-          })}
+          {accountTree.map((node) => renderAccountNode(node))}
         </details>
       );
     });

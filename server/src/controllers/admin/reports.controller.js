@@ -1019,6 +1019,17 @@ function buildAccountTotalsByMaster({
     if (excludeSet && excludeSet.has(account.submenuName)) return false;
     return true;
   });
+  const accountCodeSet = new Set(
+    accounts.map((account) => String(account.accountCode || "").trim()).filter(Boolean),
+  );
+  const parentAccountCodes = new Set();
+  for (const accountCode of accountCodeSet) {
+    const segments = accountCode.split(".");
+    for (let length = segments.length - 1; length > 0; length -= 1) {
+      const parentCode = segments.slice(0, length).join(".");
+      if (accountCodeSet.has(parentCode)) parentAccountCodes.add(parentCode);
+    }
+  }
 
   const validAccountIds = new Set(accounts.map((account) => account.id));
   const nonSplitAccountTotals = new Map();
@@ -1101,7 +1112,8 @@ function buildAccountTotalsByMaster({
     rawTotal,
   }) => {
     const displayTotal = roundReportMoney(rawTotal);
-    if (skipZero && Math.abs(displayTotal) < 0.01) return;
+    const hasChildAccounts = parentAccountCodes.has(String(accountCode || "").trim());
+    if (skipZero && Math.abs(displayTotal) < 0.01 && !hasChildAccounts) return;
 
     const groupName = submenuName || `${masterName} (Direct Posting)`;
     if (!groupedMap.has(groupName)) {
