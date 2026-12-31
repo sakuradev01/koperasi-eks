@@ -564,7 +564,7 @@ export default function Transactions() {
           appliedFilters,
           searchQuery: serverSearchQuery,
         }),
-        exclude_linked_withdrawal_journals: !reconMode && !hasReportCategoryFilter,
+        prefer_system_withdrawal_journals: !reconMode && !hasReportCategoryFilter,
       });
       if (requestId !== transactionRequestId.current) return;
       if (txnRes.success) {

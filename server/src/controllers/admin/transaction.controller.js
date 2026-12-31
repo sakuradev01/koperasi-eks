@@ -450,8 +450,13 @@ export const getTransactions = async (req, res) => {
     const searchText = (firstQueryValue(req.query, ["search"]) || "").slice(0, 120);
     const transactionType = normalizeTransactionType(firstQueryValue(req.query, ["transactionType", "type"]));
     const reviewed = firstQueryValue(req.query, ["reviewed"]);
-    const excludeLinkedWithdrawalJournals = ["true", "1"].includes(
-      String(firstQueryValue(req.query, ["exclude_linked_withdrawal_journals", "excludeLinkedWithdrawalJournals"]) || "").toLowerCase(),
+    const preferSystemWithdrawalJournals = ["true", "1"].includes(
+      String(firstQueryValue(req.query, [
+        "prefer_system_withdrawal_journals",
+        "preferSystemWithdrawalJournals",
+        "exclude_linked_withdrawal_journals",
+        "excludeLinkedWithdrawalJournals",
+      ]) || "").toLowerCase(),
     );
     const amountMin = firstQueryValue(req.query, ["amountMin", "amount_min"]);
     const amountMax = firstQueryValue(req.query, ["amountMax", "amount_max"]);
@@ -793,6 +798,10 @@ export const getTransactions = async (req, res) => {
     });
 
     let journalRows = [];
+    // A matched legacy manual transaction and linked withdrawal journal are one cash movement.
+    // Prefer the system journal in the list, but only suppress the manual row if that journal
+    // survives the active filters and is actually visible to the user.
+    const pairedJournalEntryByTransactionId = new Map();
     if (includeJournalEntries) {
       const journalConditions = [];
       const startDate = dateFrom ? new Date(dateFrom) : null;
@@ -867,8 +876,7 @@ export const getTransactions = async (req, res) => {
         })
         .sort({ transactionDate: -1, createdAt: -1, _id: -1 })
         .lean();
-      const hiddenPairedJournalIds = new Set();
-      if (excludeLinkedWithdrawalJournals && includeTransactions) {
+      if (preferSystemWithdrawalJournals && includeTransactions) {
         const linkedEntries = journalEntries.filter((entry) => entry.savingsWithdrawalId).map((entry) => ({
           ...entry,
           lines: (entry.lines || []).map((line) => ({ ...line, accountId: line.accountId?._id || line.accountId })),
@@ -888,7 +896,14 @@ export const getTransactions = async (req, res) => {
           if (bankCredits.length && bankCredits.every((line) => {
             const pair = pairedLines.get(`${entry._id}:${line._id}`);
             return pair && matchingTransactionIds.has(pair.transactionId);
-          })) hiddenPairedJournalIds.add(String(entry._id));
+          })) {
+            for (const line of bankCredits) {
+              const pair = pairedLines.get(`${entry._id}:${line._id}`);
+              if (pair && matchingTransactionIds.has(pair.transactionId)) {
+                pairedJournalEntryByTransactionId.set(pair.transactionId, String(entry._id));
+              }
+            }
+          }
         }
       }
       const descriptionPattern = description ? new RegExp(escapeRegExp(description), "i") : null;
@@ -897,8 +912,7 @@ export const getTransactions = async (req, res) => {
       const maximumAmount = amountMax === null ? null : Number(amountMax);
 
       journalRows = journalEntries.flatMap((entry) => {
-        const isLinkedWithdrawalEntry = excludeLinkedWithdrawalJournals && Boolean(entry.savingsWithdrawalId);
-        if (hiddenPairedJournalIds.has(String(entry._id))) return [];
+        const isLinkedWithdrawalEntry = preferSystemWithdrawalJournals && Boolean(entry.savingsWithdrawalId);
 
         const lines = (entry.lines || []).map((line) => ({
           ...line,
@@ -1019,8 +1033,14 @@ export const getTransactions = async (req, res) => {
     const eligibleActiveJournalLines = new Set(activeReconciliationItems
       .filter((item) => item.journalEntryId && item.journalLineId)
       .map((item) => `${item.journalEntryId}:${item.journalLineId}`));
+    const visibleJournalEntryIds = new Set(journalRows.map((row) => String(row.journalEntryId || "")).filter(Boolean));
+    const pairedTransactionIdsToHide = new Set([...pairedJournalEntryByTransactionId]
+      .filter(([, journalEntryId]) => visibleJournalEntryIds.has(journalEntryId))
+      .map(([transactionId]) => transactionId));
+    const visibleTransactions = enriched.filter((row) => !pairedTransactionIdsToHide.has(String(row._id)));
+
     const rowsWithMatchStatus = [
-      ...enriched.map((row) => ({ ...row, isMatched: activeTransactions.has(String(row._id)) })),
+      ...visibleTransactions.map((row) => ({ ...row, isMatched: activeTransactions.has(String(row._id)) })),
       ...journalRows.map((row) => ({
         ...row,
         isMatched: Boolean(row.journalLineId && activeJournalLines.has(`${row.journalEntryId}:${row.journalLineId}`)),
@@ -1031,7 +1051,7 @@ export const getTransactions = async (req, res) => {
       })),
     ];
 
-    const totalItems = totalTransactionItems + journalRows.length;
+    const totalItems = totalTransactionItems - pairedTransactionIdsToHide.size + journalRows.length;
     const combinedRows = rowsWithMatchStatus.sort((left, right) => compareRowsBySort(left, right, sort));
     let data = isAll
       ? combinedRows
