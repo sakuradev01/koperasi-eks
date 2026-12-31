@@ -5,6 +5,11 @@ import {
   filterProfitLossReport,
   exportProfitLossCsv,
 } from "../../../api/accountingApi";
+import {
+  addAccountingReportTable,
+  createAccountingReportPdf,
+  saveAccountingReportPdf,
+} from "../../../utils/accountingReportPdf.js";
 import { buildProfitLossTransactionHref } from "../../../utils/accountingReportLinks.js";
 import { buildAccountHierarchy, getAccountHierarchyTotal } from "../../../utils/accountHierarchy.js";
 import "./profit-loss.css";
@@ -149,6 +154,137 @@ export default function ProfitLoss() {
       triggerBlobDownload(response, `profit_loss_${Date.now()}.csv`);
     } catch (err) {
       setError(err?.response?.data?.message || err.message || "Failed to export CSV");
+    }
+  };
+
+  const handleExportPdf = () => {
+    if (!payload?.reportData) return;
+
+    try {
+      const compared = !!payload.compareEnabled && !!payload.comparisonData;
+      const subtitle = [
+        `${formatReportDate(payload.startDate)} – ${formatReportDate(payload.endDate)}`,
+        compared && payload.comparisonDates?.start && payload.comparisonDates?.end
+          ? `Compare: ${formatReportDate(payload.comparisonDates.start)} – ${formatReportDate(payload.comparisonDates.end)}`
+          : "",
+      ].filter(Boolean).join("  |  ");
+      const doc = createAccountingReportPdf("Profit & Loss", subtitle);
+      const body = [];
+      const rowStyles = [];
+      const rowStyle = {
+        section: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+        group: { fillColor: [239, 246, 255], textColor: [30, 64, 175], fontStyle: "bold" },
+        parent: { fillColor: [248, 250, 252], textColor: [30, 41, 59], fontStyle: "bold" },
+        total: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+        gross: { fillColor: [209, 250, 229], textColor: [4, 120, 87], fontStyle: "bold" },
+        net: { fillColor: [30, 64, 175], textColor: [255, 255, 255], fontStyle: "bold" },
+      };
+      const addRow = (kind, label, currentValue, compareValue = 0) => {
+        body.push([
+          label,
+          formatMoney(currentValue),
+          ...(compared ? [formatMoney(compareValue), formatChange(currentValue, compareValue)] : []),
+        ]);
+        rowStyles.push(rowStyle[kind] || null);
+      };
+      const accountCompareValue = (sectionKey, account) => {
+        if (!compared) return 0;
+        const key = `${account.category_type || "account"}:${account.category_id || account.id}`;
+        const accountRows = payload.comparisonData[sectionKey]?.accounts || [];
+        return Number(accountRows.find((row) => (
+          `${row.category_type || "account"}:${row.category_id || row.id}` === key
+        ))?.total || 0);
+      };
+      const sections = [
+        { key: "income", label: "Income", totalKey: "total_income" },
+        { key: "cogs", label: "Cost of Goods Sold", totalKey: "total_cogs" },
+        { key: "operating_expenses", label: "Operating Expenses", totalKey: "total_operating_expenses" },
+      ];
+
+      for (const section of sections) {
+        const currentSection = payload.reportData[section.key] || {};
+        const compareSection = payload.comparisonData?.[section.key] || {};
+        const groupMap = new Map((currentSection.grouped || []).map((group) => [
+          String(group.submenu_id || group.submenu_name || section.key),
+          { ...group, accounts: [...(group.accounts || [])] },
+        ]));
+        if (compared) {
+          for (const compareGroup of compareSection.grouped || []) {
+            const key = String(compareGroup.submenu_id || compareGroup.submenu_name || section.key);
+            const group = groupMap.get(key) || { ...compareGroup, accounts: [] };
+            const accountIds = new Set(group.accounts.map((account) => String(account.id)));
+            for (const account of compareGroup.accounts || []) {
+              if (!accountIds.has(String(account.id))) {
+                group.accounts.push({ ...account, total: 0 });
+                accountIds.add(String(account.id));
+              }
+            }
+            groupMap.set(key, group);
+          }
+        }
+
+        const sectionTotal = Number(payload.reportData[section.totalKey] || 0);
+        const compareSectionTotal = Number(payload.comparisonData?.[section.totalKey] || 0);
+        addRow("section", section.label, sectionTotal, compareSectionTotal);
+
+        for (const group of groupMap.values()) {
+          const accounts = group.accounts || [];
+          const visibleAccounts = accounts.filter((account) => (
+            Math.abs(Number(account.total || 0)) >= 0.01
+            || Math.abs(accountCompareValue(section.key, account)) >= 0.01
+          ));
+          if (!visibleAccounts.length) continue;
+
+          const groupTotal = visibleAccounts.reduce((sum, account) => sum + Number(account.total || 0), 0);
+          const compareGroupTotal = visibleAccounts.reduce(
+            (sum, account) => sum + accountCompareValue(section.key, account),
+            0,
+          );
+          addRow("group", group.submenu_name || "Direct posting", groupTotal, compareGroupTotal);
+
+          const renderAccountNode = (node, depth = 0) => {
+            const account = node.account;
+            const accountTotal = Number(account.total || 0);
+            const compareTotal = accountCompareValue(section.key, account);
+            const children = node.children || [];
+            const label = [account.account_code, account.account_name].filter(Boolean).join(" ");
+            if (!children.length) {
+              if (Math.abs(accountTotal) < 0.01 && Math.abs(compareTotal) < 0.01) return;
+              addRow("account", `${"  ".repeat(depth + 1)}${label}`, accountTotal, compareTotal);
+              return;
+            }
+
+            const parentTotal = getAccountHierarchyTotal(node, (item) => item.total);
+            const compareParentTotal = getAccountHierarchyTotal(node, (item) => accountCompareValue(section.key, item));
+            addRow("parent", `${"  ".repeat(depth + 1)}${label}`, parentTotal, compareParentTotal);
+            if (Math.abs(accountTotal) >= 0.01 || Math.abs(compareTotal) >= 0.01) {
+              addRow("account", `${"  ".repeat(depth + 2)}Saldo langsung — ${label}`, accountTotal, compareTotal);
+            }
+            children.forEach((child) => renderAccountNode(child, depth + 1));
+          };
+
+          buildAccountHierarchy(visibleAccounts).forEach((node) => renderAccountNode(node));
+        }
+      }
+
+      addRow("gross", `Gross Profit (${formatPercent(payload.reportData.gross_profit_percentage)})`, payload.reportData.gross_profit, payload.comparisonData?.gross_profit || 0);
+      addRow("net", `Net Profit (${formatPercent(payload.reportData.net_profit_percentage)})`, payload.reportData.net_profit, payload.comparisonData?.net_profit || 0);
+
+      addAccountingReportTable(doc, {
+        title: "Profit & Loss",
+        subtitle,
+        head: compared
+          ? ["Account", "Current Amount", "Comparison Amount", "Change"]
+          : ["Account", "Amount"],
+        body,
+        rowStyles,
+        columnStyles: compared
+          ? { 0: { cellWidth: 390 }, 1: { halign: "right" }, 2: { halign: "right" }, 3: { halign: "right" } }
+          : { 0: { cellWidth: 485 }, 1: { halign: "right" } },
+      });
+      saveAccountingReportPdf(doc, `Laporan_Laba_Rugi_${payload.startDate}_${payload.endDate}.pdf`);
+    } catch (err) {
+      setError(err?.message || "Failed to export PDF");
     }
   };
 
@@ -363,9 +499,14 @@ export default function ProfitLoss() {
     <div className="pl-content">
       <div className="pl-header">
         <p className="pl-subtitle">Income Statement Report</p>
-        <button type="button" className="pl-export-btn" onClick={handleExportCsv}>
-          Export CSV
-        </button>
+        <div className="pl-header-actions">
+          <button type="button" className="pl-export-btn" onClick={handleExportCsv}>
+            Export CSV
+          </button>
+          <button type="button" className="pl-export-btn" onClick={handleExportPdf}>
+            Export PDF
+          </button>
+        </div>
       </div>
 
       <form className="pl-filter-card" onSubmit={handleSubmit}>

@@ -19,6 +19,13 @@
   font-weight: 500;
 }
 
+.pl-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
 .pl-export-btn {
   display: inline-flex;
   align-items: center;

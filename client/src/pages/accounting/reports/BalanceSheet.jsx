@@ -6,6 +6,11 @@ import {
   exportBalanceSheetCsv,
   checkBalanceSheetSplitIssues,
 } from "../../../api/accountingApi";
+import {
+  addAccountingReportTable,
+  createAccountingReportPdf,
+  saveAccountingReportPdf,
+} from "../../../utils/accountingReportPdf.js";
 import { buildBalanceSheetTransactionHref } from "../../../utils/accountingReportLinks.js";
 import { buildAccountHierarchy, getAccountHierarchyTotal } from "../../../utils/accountHierarchy.js";
 import "./balance-sheet.css";
@@ -116,6 +121,141 @@ export default function BalanceSheet() {
       triggerBlobDownload(response, `balance_sheet_${Date.now()}.csv`);
     } catch (err) {
       setError(err?.response?.data?.message || err.message || "Failed to export CSV");
+    }
+  };
+
+  const handleExportPdf = () => {
+    if (!payload?.reportData) return;
+
+    try {
+      const reportData = payload.reportData;
+      const subtitle = `As of ${payload.asOfDate}`;
+      const doc = createAccountingReportPdf("Balance Sheet", subtitle);
+      const rowStyles = [];
+      const addRow = (kind, label, value) => {
+        const styles = {
+          summary: { fillColor: [239, 246, 255], textColor: [30, 64, 175], fontStyle: "bold" },
+          section: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+          group: { fillColor: [239, 246, 255], textColor: [30, 64, 175], fontStyle: "bold" },
+          parent: { fillColor: [248, 250, 252], textColor: [30, 41, 59], fontStyle: "bold" },
+          total: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+          balance: {
+            fillColor: reportData.is_balanced ? [209, 250, 229] : [254, 226, 226],
+            textColor: reportData.is_balanced ? [4, 120, 87] : [185, 28, 28],
+            fontStyle: "bold",
+          },
+        };
+        rowStyles.push(styles[kind] || null);
+        return [label, value];
+      };
+      const summaryRows = [
+        addRow("summary", "Cash and Bank", formatSignedMoney(reportData.cash_and_bank)),
+        addRow("summary", "To be received", formatSignedMoney(reportData.to_be_received)),
+        addRow("summary", "To be paid out", formatSignedMoney(reportData.to_be_paid_out)),
+        addRow("summary", "Net Worth", formatSignedMoney(reportData.net_worth)),
+      ];
+
+      addAccountingReportTable(doc, {
+        title: "Balance Sheet",
+        subtitle,
+        head: ["Summary", "Amount"],
+        body: summaryRows,
+        rowStyles: rowStyles.slice(0, summaryRows.length),
+        columnStyles: { 0: { cellWidth: 485 }, 1: { halign: "right" } },
+      });
+
+      const body = [];
+      const detailStyles = [];
+      const pushRow = (kind, label, value) => {
+        const styles = {
+          section: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+          group: { fillColor: [239, 246, 255], textColor: [30, 64, 175], fontStyle: "bold" },
+          parent: { fillColor: [248, 250, 252], textColor: [30, 41, 59], fontStyle: "bold" },
+          total: { fillColor: [226, 232, 240], textColor: [15, 23, 42], fontStyle: "bold" },
+          balance: {
+            fillColor: reportData.is_balanced ? [209, 250, 229] : [254, 226, 226],
+            textColor: reportData.is_balanced ? [4, 120, 87] : [185, 28, 28],
+            fontStyle: "bold",
+          },
+        };
+        body.push([label, value]);
+        detailStyles.push(styles[kind] || null);
+      };
+
+      const appendCategoryAccounts = (categoryName, category) => {
+        const groups = new Map();
+        for (const account of category.accounts || []) {
+          const submenuName = account.category_type === "master"
+            ? categoryName
+            : account.submenu_name || categoryName;
+          const groupKey = String(submenuName || "Uncategorized");
+          const group = groups.get(groupKey) || { name: submenuName || "Uncategorized", accounts: [] };
+          group.accounts.push(account);
+          groups.set(groupKey, group);
+        }
+
+        for (const group of groups.values()) {
+          if (!group.accounts.some((account) => Math.abs(Number(account.balance || 0)) >= 0.01)) continue;
+          const groupTotal = group.accounts.reduce((sum, account) => sum + Number(account.balance || 0), 0);
+          pushRow("group", group.name, formatSignedMoney(groupTotal));
+
+          const renderAccountNode = (node, depth = 0) => {
+            const account = node.account;
+            const accountBalance = Number(account.balance || 0);
+            const label = [account.account_code, account.account_name].filter(Boolean).join(" ");
+            if (!node.children.length) {
+              if (Math.abs(accountBalance) >= 0.01) {
+                pushRow("account", `${"  ".repeat(depth + 1)}${label}`, formatSignedMoney(accountBalance));
+              }
+              return;
+            }
+
+            const parentBalance = getAccountHierarchyTotal(node, (item) => item.balance);
+            pushRow("parent", `${"  ".repeat(depth + 1)}${label}`, formatSignedMoney(parentBalance));
+            if (Math.abs(accountBalance) >= 0.01) {
+              pushRow("account", `${"  ".repeat(depth + 2)}Saldo langsung — ${label}`, formatSignedMoney(accountBalance));
+            }
+            node.children.forEach((child) => renderAccountNode(child, depth + 1));
+          };
+
+          buildAccountHierarchy(group.accounts).forEach((node) => renderAccountNode(node));
+        }
+      };
+
+      const sections = [
+        { key: "assets", label: "Assets", total: reportData.total_assets },
+        { key: "liabilities", label: "Liabilities", total: reportData.total_liabilities },
+        { key: "equity", label: "Equity", total: reportData.total_equity },
+      ];
+      for (const section of sections) {
+        const categories = reportData[section.key]?.categories || {};
+        pushRow("section", section.label, "");
+        for (const [categoryName, category] of Object.entries(categories)) {
+          appendCategoryAccounts(categoryName, category);
+          pushRow("total", `Total ${categoryName}`, formatSignedMoney(category.total));
+        }
+        pushRow("total", `Total ${section.label}`, formatSignedMoney(section.total));
+      }
+      pushRow("total", "Total Liabilities + Equity", formatSignedMoney(reportData.total_liabilities_equity));
+      pushRow(
+        "balance",
+        reportData.is_balanced ? "Balance Check: Passed" : "Balance Check: Failed",
+        reportData.is_balanced ? "Assets = Liabilities + Equity" : formatSignedMoney(reportData.balance_difference),
+      );
+
+      const summaryEndY = doc.lastAutoTable.finalY;
+      addAccountingReportTable(doc, {
+        title: "Balance Sheet",
+        subtitle,
+        head: ["Account", "Balance"],
+        body,
+        rowStyles: detailStyles,
+        startY: summaryEndY + 14,
+        columnStyles: { 0: { cellWidth: 485 }, 1: { halign: "right" } },
+      });
+      saveAccountingReportPdf(doc, `Laporan_Neraca_${payload.asOfDate}.pdf`);
+    } catch (err) {
+      setError(err?.message || "Failed to export PDF");
     }
   };
 
@@ -291,6 +431,9 @@ export default function BalanceSheet() {
             </button>
             <button type="button" className="bs-export-btn" onClick={handleExportCsv}>
               Export CSV
+            </button>
+            <button type="button" className="bs-export-btn" onClick={handleExportPdf}>
+              Export PDF
             </button>
           </div>
         </div>
