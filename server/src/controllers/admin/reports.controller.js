@@ -2178,7 +2178,10 @@ async function buildAccountTransactionsPayload(options = {}) {
   const accountFilter = receivableScope
     ? (receivableScope.filterIds.has(requestedAccountFilter) ? requestedAccountFilter : "all_receivables")
     : requestedAccountFilter;
-  const transactionsContext = await loadTransactionsContext(endDate);
+  const includesAllContacts = !contactFilter || String(contactFilter) === "all";
+  const transactionsContext = includesAllContacts
+    ? await loadReportLedgerContext(endDate, coaContext)
+    : await loadTransactionsContext(endDate);
   const members = await Member.find({}).select("_id name").sort({ name: 1 }).lean();
   const memberNameMap = new Map(members.map((member) => [toIdString(member._id), member.name || ""]));
   const vendors = await AccountingTransaction.distinct("vendorId", { vendorId: { $nin: [null, ""] } });
