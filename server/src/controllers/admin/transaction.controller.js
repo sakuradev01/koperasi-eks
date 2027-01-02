@@ -22,7 +22,7 @@ import {
   calculateRunningBalances,
   calculateRunningBalancesFromMovements,
 } from "../../utils/runningBalance.js";
-import { normalBalanceMovement } from "../../utils/accountingReportMath.js";
+import { categoryBalanceMovement, normalBalanceMovement } from "../../utils/accountingReportMath.js";
 import {
   findPairedSavingsWithdrawalJournalLines,
   getBankAccountIds,
@@ -236,10 +236,30 @@ function signedCategoryMovement(masterName, transactionType, amount) {
   const money = Math.abs(Number(amount) || 0);
   if (masterName === "Income") return transactionType === "Deposit" ? money : -money;
   if (masterName === "Expenses") return transactionType === "Withdrawal" ? money : -money;
-  if (["Assets", "Expenses"].includes(masterName)) {
-    return transactionType === "Deposit" ? money : -money;
+  if (masterName === "Assets") return categoryBalanceMovement(masterName, transactionType, money);
+  if (["Liabilities", "Equity"].includes(masterName)) {
+    return -categoryBalanceMovement(masterName, transactionType, money);
   }
-  return transactionType === "Deposit" ? -money : money;
+  return 0;
+}
+
+function isWithinTransactionDateFilter(value, dateFrom, dateTo) {
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return false;
+
+  const start = dateFrom ? new Date(dateFrom) : null;
+  if (start && !Number.isNaN(start.getTime())) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) start.setUTCHours(0, 0, 0, 0);
+    if (timestamp < start.getTime()) return false;
+  }
+
+  const end = dateTo ? new Date(dateTo) : null;
+  if (end && !Number.isNaN(end.getTime())) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) end.setUTCHours(23, 59, 59, 999);
+    if (timestamp > end.getTime()) return false;
+  }
+
+  return true;
 }
 
 function categoryClauseKey(clause) {
@@ -262,12 +282,6 @@ async function resolveCategoryClauses({ categoryId, categoryType, categoryName, 
     if (requestedType) addClause(categoryId, requestedType);
     else allowedTypes.forEach((type) => addClause(categoryId, type));
 
-    // Profit & Loss account rows also inherit transactions posted directly to
-    // their parent submenu, matching the report aggregation semantics.
-    if (requestedType === "account") {
-      const account = await CoaAccount.findById(categoryId).select("submenuId").lean();
-      if (account?.submenuId) addClause(account.submenuId, "submenu");
-    }
     return clauses;
   }
 
@@ -585,6 +599,7 @@ export const getTransactions = async (req, res) => {
       ledgerBalances,
       historyRows,
       journalLedgerEntries,
+      categoryJournalEntries,
       categoryDirectHistory,
       categorySplitParents,
       categorySplitRows,
@@ -642,6 +657,11 @@ export const getTransactions = async (req, res) => {
       ledgerAccountIds.length && !categoryAccountIds.length
         ? JournalEntry.find({ "lines.accountId": { $in: ledgerAccountIds } })
             .select("_id savingsWithdrawalId transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
+            .lean()
+        : [],
+      categoryAccountIds.length
+        ? JournalEntry.find({ "lines.accountId": { $in: categoryAccountIds } })
+            .select("_id transactionDate createdAt lines._id lines.accountId lines.debit lines.credit")
             .lean()
         : [],
       categoryAccountIds.length && categoryMovementClauses.length
@@ -715,6 +735,7 @@ export const getTransactions = async (req, res) => {
 
     const categoryMovements = [];
     for (const transaction of categoryDirectHistory) {
+      if (!isWithinTransactionDateFilter(transaction.transactionDate, dateFrom, dateTo)) continue;
       categoryMovements.push({
         transactionId: transaction._id,
         transactionDate: transaction.transactionDate,
@@ -734,7 +755,7 @@ export const getTransactions = async (req, res) => {
     );
     for (const split of categorySplitRows) {
       const parent = categorySplitParentMap.get(String(split.transactionId));
-      if (!parent) continue;
+      if (!parent || !isWithinTransactionDateFilter(parent.transactionDate, dateFrom, dateTo)) continue;
       categoryMovements.push({
         transactionId: parent._id,
         transactionDate: parent.transactionDate,
@@ -745,6 +766,23 @@ export const getTransactions = async (req, res) => {
           split.amount,
         ),
       });
+    }
+
+    for (const entry of categoryJournalEntries) {
+      if (!isWithinTransactionDateFilter(entry.transactionDate, dateFrom, dateTo)) continue;
+      for (const line of entry.lines || []) {
+        const accountId = String(line.accountId || "");
+        if (!categoryAccountIds.includes(accountId)) continue;
+        const masterName = accountMasterMap.get(accountId);
+        if (!masterName) continue;
+        const signedAmount = normalBalanceMovement(masterName, line.debit, line.credit);
+        categoryMovements.push({
+          transactionId: `journal:${entry._id}:${line._id}`,
+          transactionDate: entry.transactionDate,
+          createdAt: entry.createdAt,
+          signedAmount,
+        });
+      }
     }
 
     const categoryRunningBalances = categoryAccountIds.length
@@ -1088,17 +1126,20 @@ export const getTransactions = async (req, res) => {
         ));
         const runningBalanceByAccount = [...new Map(visibleLines.map((line) => {
           const accountId = String(line.accountId?._id || line.accountId || "");
+          const categoryBalance = categoryRunningBalances.get(row._id) ?? null;
           return [accountId, {
             accountId,
             accountName: line.accountId?.accountName || "COA",
             accountCode: line.accountId?.accountCode || "",
             currency: line.accountId?.currency || "Rp",
-            balance: journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null,
+            balance: categoryBalance ?? journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null,
           }];
         })).values()];
         const accountId = String(row.accountId?._id || row.accountId || "");
         const runningBalance = row.journalLineId
-          ? journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`) ?? null
+          ? categoryRunningBalances.get(row._id)
+            ?? journalRunningBalanceMap.get(`journal:${row.journalEntryId}:${accountId}`)
+            ?? null
           : runningBalanceByAccount.length === 1
             ? runningBalanceByAccount[0].balance
             : null;
