@@ -6,6 +6,7 @@ import {
   exportAccountTransactionsCsv,
 } from "../../../api/accountingApi";
 import { buildAccountTransactionsRowHref } from "../../../utils/accountingReportLinks.js";
+import { exportAccountTransactionsReportPdf } from "../../../utils/accountTransactionsPdf.js";
 import "./account-transactions.css";
 
 function toDateInputValue(date) {
@@ -297,6 +298,24 @@ export default function AccountTransactions({ customerMode = false } = {}) {
     }
   };
 
+  const handleExportPdf = () => {
+    if (!payload?.reportData?.length) return;
+
+    try {
+      const accountFilter = payload.accountFilter || "all";
+      const selectedAccount = (payload.accountsHierarchy || []).find(
+        (option) => String(option.id) === String(accountFilter),
+      );
+      const accountLabel = accountFilter === "all"
+        ? "All accounts"
+        : getAccountOptionLabel(selectedAccount) || "Selected account";
+      exportAccountTransactionsReportPdf({ payload, accountLabel });
+      setError("");
+    } catch (err) {
+      setError(err.message || "Failed to export PDF");
+    }
+  };
+
   const handleYearChange = (year) => {
     setFilters((prev) => ({
       ...prev,
@@ -503,14 +522,26 @@ export default function AccountTransactions({ customerMode = false } = {}) {
             {customerMode ? "Accounts Receivable · pilih nama anggota di bawah sub-COA untuk melihat riwayat pembayaran" : "General Ledger Report · all contacts"}
           </p>
         </div>
-        <button
-          type="button"
-          className="at-export-btn"
-          onClick={handleExportCsv}
-          disabled={customerMode && filters.contact_filter !== "all" && !String(filters.contact_filter || "").startsWith("customer_")}
-        >
-          Export CSV
-        </button>
+        <div className="at-header-actions">
+          <button
+            type="button"
+            className="at-export-btn"
+            onClick={handleExportCsv}
+            disabled={customerMode && filters.contact_filter !== "all" && !String(filters.contact_filter || "").startsWith("customer_")}
+          >
+            Export CSV
+          </button>
+          {!customerMode && (
+            <button
+              type="button"
+              className="at-export-btn"
+              onClick={handleExportPdf}
+              disabled={!payload.reportData?.length}
+            >
+              Export PDF
+            </button>
+          )}
+        </div>
       </div>
 
       <form className="at-filter-card" onSubmit={handleSubmit}>

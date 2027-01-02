@@ -12,6 +12,13 @@
   gap: 10px;
 }
 
+.at-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .at-subtitle {
   font-size: 14px;
   color: #64748b;
@@ -483,6 +490,10 @@
   .at-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .at-header-actions {
+    width: 100%;
   }
 
   .at-account-summary-side {
